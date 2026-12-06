@@ -416,7 +416,7 @@
           alerts ? `<span class="badge-count" title="${alerts} categories over budget">${alerts}</span>` : fu == null ? '' : `<span class="nav-meta num" title="Budget used this month">${Math.round(fu * 100)}%</span>`, fu, 'Financial Manager')}
       </div>
       <div class="sidebar-foot">
-        ${me ? `<div class="me" title="${esc(me.email)}"><span class="avatar">${esc((meName[0] || '?').toUpperCase())}</span><span class="me-text"><b>${esc(meName)}</b><small>${esc(me.email)}</small></span>
+        ${me ? `<div class="me" title="${esc(me.email)}"><span class="me-avatar">${esc((meName[0] || '?').toUpperCase())}</span><span class="me-text"><b>${esc(meName)}</b><small>${esc(me.email)}</small></span>
           <button class="icon-btn" data-act="signout" title="Sign out" aria-label="Sign out">${ic('logout')}</button></div>` : ''}
         <div class="foot-tools">
           <button class="icon-btn" data-act="settings" title="Settings" aria-label="Settings">${ic('gear')}</button>
@@ -1109,7 +1109,7 @@
       <div class="card span-4">
         <div class="card-head"><h3>Wealth</h3><span class="sub">value in SAR</span></div>
         <div class="big num">${sar2(wl.total)}<small>Total wealth I own (zakatable)</small></div>
-        <div class="stack" role="img" aria-label="Wealth by item">${comp.map((x, i) => `<i style="width:${(x.value / tot) * 100}%;background:var(--s${i + 1})" data-tt="${esc(ttRows(x.label, [['Value', sar2(x.value)], ['Share', pctf(x.value / tot)]]))}"></i>`).join('')}</div>
+        <div class="wstack" role="img" aria-label="Wealth by item">${comp.map((x, i) => `<i style="width:${(x.value / tot) * 100}%;background:var(--s${i + 1})" data-tt="${esc(ttRows(x.label, [['Value', sar2(x.value)], ['Share', pctf(x.value / tot)]]))}"></i>`).join('')}</div>
         <div class="legend mb">${comp.map((x, i) => `<span><i style="background:var(--s${i + 1})"></i>${esc(x.label)}</span>`).join('')}</div>
         <div class="klist">
           ${wl.items.map((x) => row(esc(x.label), unitFmt(x), num2(x.value))).join('')}
