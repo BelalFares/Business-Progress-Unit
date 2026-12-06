@@ -506,7 +506,7 @@
           <div class="hero-meta">
             <span class="pill ${hc}" title="Health score ${m.health}/100">${ic(hc === 'good' ? 'check' : 'alert')} ${hl} · ${m.health}</span>
             <span class="pill">${esc(b.status)}</span>
-            ${b.partner ? `<span class="pill">${ic('users')} ${esc(b.partner)} · my share ${b.share}%</span>` : ''}
+            ${b.partner ? `<span class="pill">${ic('users')} ${esc(b.partner)} · ${b.share === '' || b.share == null ? 'share to be agreed' : `my share ${b.share}%`}</span>` : ''}
             <span class="pill">${ic('flag')} Next: ${nextMsTxt}</span>
             ${b.budget ? `<span class="pill ${spent > b.budget ? 'bad' : ''}">${ic('wallet')} ${money(spent, undefined, 1)} / ${money(b.budget, undefined, 1)}</span>` : ''}
           </div>
