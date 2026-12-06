@@ -67,7 +67,7 @@
   function readJSON(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
   let S = load();
   const UI = { collapsed: localStorage.getItem(KEY + '.sb') === '1', tab: localStorage.getItem(KEY + '.tab') || 'job', sub: {}, filter: { owner: '', milestone: '' }, fin: { biz: '', type: '', month: '' },
-    finSub: localStorage.getItem(KEY + '.finSub') || 'overview', finPeriod: '', ftx: { q: '', scope: '', type: '', source: '', category: '', sub: '' }, subsAll: false };
+    finSub: localStorage.getItem(KEY + '.finSub') || 'dashboard', finPeriod: '', ftx: { q: '', scope: '', type: '', source: '', category: '', sub: '' }, subsAll: false };
 
   function load() {
     try { const raw = localStorage.getItem(KEY); if (raw) return migrate(JSON.parse(raw)); } catch (e) { console.error(e); }
@@ -149,6 +149,8 @@
     if (f.unchanged) { if (S.fin && S.fin.source) S.fin.source.importedAt = Date.now(); return; }
     const changed = !!(S.fin && Cloud.finRev && Cloud.finRev !== f.rev);
     const fin = f.data;
+    // A connector still on engine v3 re-typed one row; put it back exactly as the sheet stores it.
+    fin.tx.forEach((t) => { if (t.refund) { t.type = 'Income'; t.amount = Math.abs(t.amount); delete t.refund; } });
     fin.source = { kind: 'drive', name: f.name || 'Fin Tracking', url: f.url, modified: f.readAt, importedAt: f.readAt };
     S.fin = fin; Cloud.finRev = f.rev; Cloud.finStats = f.stats;
     const r = fin.ref;
@@ -387,6 +389,7 @@
     document.documentElement.dataset.theme = S.settings.theme;
     $('.app').classList.toggle('sb-collapsed', UI.collapsed);
     renderSidebar(); renderTopbar(); renderContent();
+    $('#tooltip').classList.remove('show'); // the element under the pointer was just replaced
   }
 
   function renderSidebar() {
@@ -769,42 +772,24 @@
       }).join('')}</svg></div>`;
   }
 
-  function cashflowChart(months) {
-    if (!months.some((m) => m.inc || m.out)) return '<div class="empty"><strong>No transactions yet</strong>Add income, expenses or investments and the monthly cash flow appears here.</div>';
-    const W = chartW('half'), H = 220, L = 54, B = 24, T = 10;
-    const max = niceMax(Math.max(1000, ...months.flatMap((m) => [m.inc, m.out])));
-    const gw = (W - L) / months.length, y = (v) => T + (H - T - B) * (1 - v / max);
-    const bw = Math.min(26, gw * 0.3);
-    return `<div class="legend" style="margin-bottom:8px"><span><i style="background:var(--s1)"></i>Income</span><span><i style="background:var(--s2)"></i>Outflow (expenses + investment)</span></div>
-      <div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Monthly income versus outflow">
-      ${[0, max / 2, max].map((v) => `<line class="gridline" x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-text" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${money(v, '', 1).trim()}</text>`).join('')}
-      ${months.map((m, i) => {
-        const cx = L + i * gw + gw / 2;
-        const tt = `<div class='tt-title'>${m.label}</div><div class='tt-row'><span><i style='background:var(--s1)'></i>Income</span><b>${money(m.inc)}</b></div><div class='tt-row'><span><i style='background:var(--s2)'></i>Outflow</span><b>${money(m.out)}</b></div><div class='tt-row'><span>Net</span><b>${money(m.inc - m.out)}</b></div>`;
-        return `<rect x="${L + i * gw}" y="${T}" width="${gw}" height="${H - T - B}" fill="transparent" data-tt="${esc(tt)}"/>
-          <path d="${barPath(cx - bw - 1, y(m.inc), bw, H - B - y(m.inc))}" fill="var(--s1)" pointer-events="none"/>
-          <path d="${barPath(cx + 1, y(m.out), bw, H - B - y(m.out))}" fill="var(--s2)" pointer-events="none"/>
-          <text class="axis-text" x="${cx}" y="${H - 6}" text-anchor="middle">${m.short}</text>`;
-      }).join('')}</svg></div>`;
-  }
-
-  /* ---------------- finance view ---------------- */
-  /* ================= Financial Manager — personal finances from the Fin Tracking workbook ================= */
+  /* ================= Financial Manager: the Fin Tracking workbook, as it is =================
+     Every number here is one the workbook computes (Dashboard, Monthly, Wealth) or holds (Transactions,
+     Budget, Reference). Status labels, thresholds and bar colours follow the workbook's own rules. */
   const FE = window.FinEngine;
   const sar = (v, dec = 0) => `${(+v || 0).toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })} SAR`;
   const sar2 = (v) => sar(v, 2);
+  const num0 = (v) => (+v || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
+  const num2 = (v) => (+v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const pctf = (v) => `${Math.round((v || 0) * 100)}%`;
   const fdt = (s, o = { day: 'numeric', month: 'short' }) => (s ? new Date(s + 'T12:00:00').toLocaleDateString('en-GB', o) : '—');
-  const periodLabel = (p) => `${fdt(p.start)} – ${fdt(p.last, { day: 'numeric', month: 'short', year: 'numeric' })}`;
-  const lvl = (score) => (score >= 75 ? 'good' : score >= 50 ? 'warn' : 'bad');
-  const ST = { ok: ['good', 'On track', 'check'], near: ['warn', 'Near limit', 'alert'], over: ['bad', 'Over budget', 'alert'] };
-  function catStatus(c, per) {
-    if (c.budget === 0 && c.spent === 0) return ['', 'No budget', 'info'];
-    if (per.state === 'current' && c.budget > 0 && c.status === 'ok' && c.pct > per.elapsed + 0.25) return ['warn', 'Ahead of pace', 'alert'];
-    return ST[c.status];
-  }
-  const INS = { bad: ['bad', 'alert'], warn: ['warn', 'alert'], info: ['info', 'info'], good: ['good', 'check'] };
+  const fdtY = (s) => fdt(s, { day: 'numeric', month: 'short', year: 'numeric' });
+  const periodLabel = (p) => `${fdt(p.start)} – ${fdtY(p.last)}`;
+  // Dashboard!H7: Over Budget / Near Limit (≥85%) / On Track. Colours = its sparkline colours, as status tokens.
+  const ST = { ok: ['good', 'On Track', 'check'], near: ['warn', 'Near Limit', 'alert'], over: ['bad', 'Over Budget', 'alert'] };
+  const statusPill = (st) => `<span class="pill ${ST[st][0]}">${ic(ST[st][2])}${ST[st][1]}</span>`;
+  const sign = (v) => (v < 0 ? 'neg' : 'pos'); // the workbook's red/green conditional formats
   const ttRows = (title, rows) => `<div class='tt-title'>${esc(title)}</div>` + rows.map(([k, v, c]) => `<div class='tt-row'><span>${c ? `<i style='background:${c}'></i>` : ''}${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
+  const catColor = (i) => `var(--s${(i % 6) + 1})`;
   function relTime(ts) {
     const m = Math.round((Date.now() - ts) / 60000);
     if (m < 1) return 'just now';
@@ -816,41 +801,32 @@
   function finModel() {
     if (!S.fin) return null;
     const t = todayISO();
-    const start = UI.finPeriod || FE.periodStartOf(S.fin, t);
-    const per = FE.period(S.fin, start, t);
+    const per = FE.period(S.fin, UI.finPeriod || FE.periodStartOf(S.fin, t), t);
     const mon = FE.monthly(S.fin, t);
-    const wl = FE.wealth(S.fin, t, mon);
-    const hl = FE.health(per, mon, wl, S.fin);
-    const ins = FE.insights(S.fin, per, mon, wl, t, (v) => sar(v, Math.abs(v) < 100 ? 2 : 0));
-    return { t, per, mon, wl, hl, ins };
+    return { t, per, mon, wl: FE.wealth(S.fin, t, mon) };
   }
 
-  const FIN_SUBS = [['overview', 'Overview'], ['tx', 'Transactions'], ['budget', 'Budget'], ['savings', 'Savings plan'], ['wealth', 'Wealth & Zakat'], ['ventures', 'Ventures']];
+  const FIN_SUBS = [['dashboard', 'Dashboard'], ['tx', 'Transactions'], ['savings', 'Savings plan'], ['wealth', 'Wealth & Zakat'], ['reference', 'Reference']];
 
   function financeView() {
-    const sub = UI.finSub || 'overview';
+    if (!FIN_SUBS.some(([k]) => k === UI.finSub)) UI.finSub = 'dashboard';
+    const sub = UI.finSub;
     const M = finModel();
-    const src = S.fin?.source;
-    const showPeriod = M && ['overview', 'tx', 'budget'].includes(sub);
-    const counts = M ? { overview: M.ins.filter((i) => i.level === 'bad' || i.level === 'warn').length, tx: M.per.tx.length } : {};
-    const hero = `<section class="card hero fin-hero">
-        ${M ? ring(M.hl.score, 60, 6, 'health', '', `var(--${M.hl.level})`) : `<div class="hero-icon">${ic('wallet')}</div>`}
-        <div style="min-width:0"><h2>Financial Manager</h2>
-          <div class="tagline">${M ? `Personal finances from your Fin Tracking sheet (read-only). Overall: <b>${M.hl.label}</b>` : 'Your Fin Tracking sheet in Google Drive, read-only.'}</div>
-          <div class="hero-meta">
-            ${src && src.kind === 'drive' ? `<a class="pill link" href="${esc(src.url)}" target="_blank" rel="noopener" title="Open the Fin Tracking sheet · last read ${esc(new Date(src.importedAt).toLocaleString('en-GB'))}">${ic('file')} ${esc(src.name)} · read ${relTime(src.importedAt)}</a>` : ''}
-            ${src && src.kind !== 'drive' ? `<span class="pill" title="Last read ${esc(new Date(src.importedAt).toLocaleString('en-GB'))} · file saved ${esc(new Date(src.modified).toLocaleString('en-GB'))}">${ic('file')} ${esc(src.name)} · synced ${relTime(src.importedAt)}</span>` : ''}
-            ${M ? `<span class="pill">${S.fin.tx.length} transactions</span><span class="pill">1 SAR = ${S.fin.ref.sarEgp} EGP</span>` : ''}
+    const src = S.fin && S.fin.source;
+    const showPeriod = M && (sub === 'dashboard' || sub === 'tx');
+    const head = `<section class="card fin-head">
+        <div class="fin-title"><span class="fin-icon">${ic('wallet')}</span>
+          <div style="min-width:0"><h2>Financial Manager</h2>
+            ${src ? `<a class="fin-src" href="${esc(src.url)}" target="_blank" rel="noopener" title="Open the sheet · last read ${esc(new Date(src.importedAt).toLocaleString('en-GB'))}">${ic('file')}<span>${esc(src.name)} · read-only · read ${relTime(src.importedAt)}</span></a>` : '<span class="fin-src">Fin Tracking · read-only</span>'}
           </div></div>
-        <div class="hero-actions">
+        <div class="fin-actions">
           ${showPeriod ? periodSwitch(M.per) : ''}
-          ${S.fin ? `<button class="btn" data-act="fin-refresh" title="Re-read the sheet from Drive">${ic('refresh')} Refresh</button>` : ''}
+          ${S.fin ? `<button class="btn" data-act="fin-refresh" title="Re-read the sheet from Drive">${ic('refresh')}<span class="lbl">Refresh</span></button>` : ''}
         </div>
       </section>
-      <nav class="subtabs">${FIN_SUBS.map(([k, l]) => `<button class="subtab ${sub === k ? 'active' : ''}" data-act="fin-sub" data-id="${k}">${l}${counts[k] ? `<span class="c">${counts[k]}</span>` : ''}</button>`).join('')}</nav>`;
-    if (sub === 'ventures') return hero + venturesView();
-    if (!M) return hero + finConnect();
-    return hero + ({ overview: finOverview, tx: finTx, budget: finBudget, savings: finSavings, wealth: finWealth })[sub](M);
+      <nav class="subtabs">${FIN_SUBS.map(([k, l]) => `<button class="subtab ${sub === k ? 'active' : ''}" data-act="fin-sub" data-id="${k}">${l}${k === 'tx' && M ? `<span class="c">${M.per.tx.length}</span>` : ''}</button>`).join('')}</nav>`;
+    if (!M) return head + finConnect();
+    return head + ({ dashboard: finDashboard, tx: finTx, savings: finSavings, wealth: finWealth, reference: finReference })[sub](M);
   }
 
   function finRange() {
@@ -861,9 +837,9 @@
   }
   function periodSwitch(p) {
     const rg = finRange();
-    return `<div class="period-switch" role="group" aria-label="Budget month">
+    return `<div class="period-switch" role="group" aria-label="Budget month (Dashboard period start)">
       <button class="icon-btn" data-act="fin-period" data-dir="-1" aria-label="Previous month" ${p.start <= rg.min ? 'disabled' : ''}>${ic('chevron')}</button>
-      <button class="period-label num" data-act="fin-period" data-dir="0" title="Jump to the current month">${periodLabel(p)}${p.state === 'current' ? '' : `<span class="pill ${p.state === 'future' ? 'info' : ''}">${p.state === 'future' ? 'upcoming' : 'closed'}</span>`}</button>
+      <button class="period-label num" data-act="fin-period" data-dir="0" title="Back to the current month">${periodLabel(p)}${p.state === 'current' ? '' : `<span class="pill ${p.state === 'future' ? 'info' : ''}">${p.state === 'future' ? 'upcoming' : 'closed'}</span>`}</button>
       <button class="icon-btn flip" data-act="fin-period" data-dir="1" aria-label="Next month" ${p.start >= rg.max ? 'disabled' : ''}>${ic('chevron')}</button></div>`;
   }
 
@@ -876,392 +852,317 @@
     </div>` : `<div class="card connect"><div class="hero-icon">${ic('cloud')}</div><h3>Reading Fin Tracking from Drive…</h3></div>`;
   }
 
-  /* ---------- Overview ---------- */
-  function finOverview(M) {
-    const { per, wl, hl, ins } = M;
-    const over = per.categories.filter((c) => c.status === 'over' && c.spent > 0).length;
-    const perDay = per.daysLeft > 0 ? Math.max(0, per.remaining) / per.daysLeft : 0;
+  /** plain arithmetic on the period's rows: days, spend per day, largest items */
+  function periodFacts(per, t) {
+    const exp = per.tx.filter((x) => x.type === 'Expense');
+    const elapsed = per.state === 'future' ? 0 : per.state === 'closed' ? per.days : FE.diffDays(per.start, t) + 1;
+    const days = [];
+    for (let i = 0; i < per.days; i++) {
+      const day = FE.addDays(per.start, i), list = exp.filter((x) => x.date === day);
+      days.push({ day, spent: list.reduce((s, x) => s + x.amount, 0), count: list.length, past: i < elapsed });
+    }
+    const top = days.slice().sort((a, b) => b.spent - a.spent)[0];
+    const big = exp.slice().sort((a, b) => b.amount - a.amount)[0];
+    return { exp, days, elapsed, left: per.days - elapsed, avg: elapsed ? per.spent / elapsed : 0, active: days.filter((d) => d.spent > 0).length, top: top && top.spent ? top : null, big };
+  }
+
+  /* a horizontal bar: track = 100%, fill capped at 100% */
+  const bar = (frac, color, tt) => `<div class="fbar" ${tt ? `data-tt="${esc(tt)}"` : ''}><i style="width:${clamp(frac, 0, 1) * 100}%;background:${color}"></i></div>`;
+  const stColor = (st) => `var(--${ST[st][0]})`;
+
+  /* ---------- Dashboard sheet ---------- */
+  function finDashboard(M) {
+    const { per } = M, F = periodFacts(per, M.t);
+    const plannedNow = per.categories.reduce((s, c) => s + c.planned, 0);
+    const kp = (label, value, hint, cls = '') => `<div class="card kpi ${cls}"><div class="label">${label}</div><div class="value num">${value}</div><div class="hint">${hint}</div></div>`;
     return `
-      <div class="grid kpis">
-        ${kpi('Income', sar(per.income), per.state === 'future' ? 'month not started' : 'received this month')}
-        ${kpi('Spent', sar(per.spent), `${pctf(per.used)} of ${sar(per.budget)} budget`, per.used > 1 ? 'alert' : per.used >= 0.85 ? 'warnv' : '')}
-        ${kpi('Budget remaining', sar(per.remaining), per.state === 'current' ? `${sar(perDay)}/day for ${per.daysLeft} days` : per.state === 'closed' ? 'month closed' : '', per.remaining < 0 ? 'alert' : '')}
-        ${kpi('Net balance', sar(per.net), 'income − spent this month', per.net < 0 ? 'alert' : '')}
-        ${kpi('Projected spend', sar(per.projected), per.state === 'current' ? `${pctf(per.budget ? per.projected / per.budget : 0)} of budget by month end` : 'actual for the month', per.projected > per.budget ? 'alert' : '')}
-        ${kpi('Net worth', sar(wl.total), `${sar(wl.totalWithOwed)} with money owed`)}
+      <div class="grid kpis fin-kpis">
+        ${kp('Total Income', sar(per.income), 'this period')}
+        ${kp('Total Budget', sar(per.budget), plannedNow ? `incl. ${sar(plannedNow)} planned extras` : `${per.categories.length} categories`)}
+        ${kp('Total Spent This Period', sar2(per.spent), F.elapsed ? `${sar(F.avg)}/day avg · ${F.exp.length} expenses` : `${F.exp.length} expenses`)}
+        ${kp('Net Balance', sar2(per.net), 'income − spent', sign(per.net))}
+        ${kp('Budget Remaining', sar2(per.remaining), per.state === 'current' && F.left > 0 ? `${sar(Math.max(0, per.remaining) / F.left)}/day for ${F.left} days left` : 'budget − spent', sign(per.remaining))}
+        <div class="card kpi"><div class="label">Overall % Used</div><div class="value num">${pctf(per.used)}</div>${bar(per.used, 'var(--accent)')}</div>
       </div>
-      <div class="grid two-col mt">
-        <div class="card"><div class="card-head"><h3>Spending pace</h3><span class="sub">${per.state === 'current' ? `day ${per.daysElapsed} of ${per.days}` : periodLabel(per)}</span></div>${paceChart(per)}</div>
-        <div class="card"><div class="card-head"><h3>Financial health</h3><span class="pill ${hl.level}">${ic(hl.level === 'good' ? 'check' : 'alert')} ${hl.label} · ${hl.score}</span></div>
-          <div class="factors">${hl.factors.map((f) => `<div class="factor">
-            <div class="flex"><span class="grow">${esc(f.label)} <span class="muted small">· weight ${f.weight}%</span></span><span class="num small"><b>${Math.round(f.score)}</b>/100</span></div>
-            <div class="meter"><i class="${lvl(f.score)}" style="width:${Math.max(2, f.score)}%"></i></div>
-            <div class="small muted">${esc(f.detail)}</div></div>`).join('')}</div></div>
-      </div>
-      <div class="grid two-col mt">
-        <div class="card"><div class="card-head"><h3>Budget health</h3><span class="sub">${over ? `${over} over · ` : ''}${pctf(per.used)} used</span></div>${budgetHealth(per)}</div>
-        <div class="card"><div class="card-head"><h3>Investigate</h3><span class="sub">${ins.length} finding${ins.length === 1 ? '' : 's'}</span></div>${insightList(ins)}</div>
-      </div>
-      <div class="grid two-col mt">
-        <div class="card"><div class="card-head"><h3>Where it went</h3><span class="sub">by subcategory · ${sar(per.spent)}</span></div>${subBars(per)}</div>
-        <div class="card"><div class="card-head"><h3>Accounts</h3><span class="sub">all-time balance ${sar2(per.balanceTotal)}</span></div>${accounts(per)}</div>
+      <div class="fin-grid mt">
+        <div class="card span-8">${categoryTable(per)}</div>
+        <div class="card span-4 donut-card">${spentDonut(per)}</div>
+        <div class="card span-12">${dailyChart(per, F)}</div>
+        <div class="card span-6">${sourceTable(per)}</div>
+        <div class="card span-6">${subTable(per)}</div>
       </div>`;
   }
 
-  function budgetHealth(per) {
-    return `<div class="list">${per.categories.map((c) => {
-      const [cls, label, icon] = catStatus(c, per);
-      return `<div class="brow" data-tt="${esc(ttRows(c.name, [['Spent', sar2(c.spent)], ['Budget', sar2(c.budget)], ...(c.planned ? [['Incl. planned extras', sar2(c.planned)]] : []), ['Remaining', sar2(c.remaining)], ['Purchases', String(c.count)]]))}">
-        <div class="flex"><b class="grow">${esc(c.name)}</b><span class="num small">${sar(c.spent)} <span class="muted">/ ${sar(c.budget)}</span></span><span class="pill ${cls}">${ic(icon)} ${label}</span></div>
-        <div class="meter">${c.budget || c.spent ? `<i class="${cls}" style="width:${Math.max(c.spent ? 2 : 0, Math.min(100, (c.budget ? c.pct : 1) * 100))}%"></i>` : ''}${per.state === 'current' ? `<b class="pace-mark" style="left:${per.elapsed * 100}%"></b>` : ''}</div>
-      </div>`;
-    }).join('')}</div>${per.state === 'current' ? '<div class="small muted mt">The thin marker shows how much of the month has passed. A bar past it means that category is spending faster than the month.</div>' : ''}`;
+  // Dashboard B6:H13 + the "Monthly Budget vs. Actual Spending" chart, in one table
+  function categoryTable(per) {
+    const cats = per.categories;
+    return `<div class="card-head"><h3>Budget by category</h3><span class="sub">monthly budget vs spent this period</span></div>
+      <div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Category</th><th class="w-bar">Spent of budget</th><th class="r">Budget</th><th class="r">Spent</th><th class="r">Remaining</th><th class="r">% Used</th><th>Status</th></tr></thead><tbody>
+      ${cats.map((c, i) => `<tr>
+        <td><span class="dot" style="background:${catColor(i)}"></span>${esc(c.name)}${c.planned ? `<span class="small muted"> +${num0(c.planned)} planned</span>` : ''}</td>
+        <td class="w-bar">${bar(c.budget ? c.spent / c.budget : c.spent > 0 ? 1 : 0, stColor(c.status), ttRows(c.name, [['Budget', sar2(c.budget)], ['Spent', sar2(c.spent)], ['Remaining', sar2(c.remaining)], ['Transactions', String(c.count)]]))}</td>
+        <td class="r num">${num0(c.budget)}</td><td class="r num">${num2(c.spent)}</td>
+        <td class="r num ${c.remaining < 0 ? 'neg' : ''}">${num2(c.remaining)}</td>
+        <td class="r num">${pctf(c.pct)}</td><td>${statusPill(c.status)}</td></tr>`).join('')}
+      </tbody><tfoot><tr><td><b>Total</b></td><td class="w-bar">${bar(per.used, 'var(--accent)')}</td><td class="r num"><b>${num0(per.budget)}</b></td><td class="r num"><b>${num2(per.spent)}</b></td><td class="r num ${per.remaining < 0 ? 'neg' : ''}"><b>${num2(per.remaining)}</b></td><td class="r num"><b>${pctf(per.used)}</b></td><td></td></tr></tfoot></table></div>`;
   }
 
-  function insightList(ins) {
-    if (!ins.length) return '<div class="empty"><strong>Nothing to investigate</strong>Your numbers look clean.</div>';
-    return `<div class="list insights">${ins.map((i) => `<div class="row ins">
-      <span class="ins-ic ${INS[i.level][0]}">${ic(INS[i.level][1])}</span>
-      <div class="grow"><div class="title wrap">${esc(i.title)}</div><div class="small muted">${esc(i.detail)}</div></div></div>`).join('')}</div>`;
-  }
-
-  function subBars(per) {
-    const list = per.subs.filter((s) => s.spent > 0).sort((a, b) => b.spent - a.spent);
-    if (!list.length) return '<div class="empty"><strong>No spending</strong>Nothing has been spent this month yet.</div>';
-    const max = list[0].spent, shown = UI.subsAll ? list : list.slice(0, 8);
-    return `<div class="hbars">${shown.map((s) => `<div class="hbar" data-tt="${esc(ttRows(s.name, [['Category', s.category || '—'], ['Spent', sar2(s.spent)], ['Purchases', String(s.count)], ['Share of spending', pctf(s.share)]]))}">
-        <div class="hbar-l"><span class="title">${esc(s.name)}</span><span class="muted small">${esc(s.category)}</span></div>
-        <div class="hbar-t"><i style="width:${Math.max(1.5, (s.spent / max) * 100)}%"></i></div>
-        <div class="hbar-v num">${sar(s.spent)} <span class="muted">${pctf(s.share)}</span></div></div>`).join('')}</div>
-      ${list.length > 8 ? `<button class="btn sm ghost mt" data-act="subs-all">${UI.subsAll ? 'Show top 8' : `Show all ${list.length}`}</button>` : ''}`;
-  }
-
-  function accounts(per) {
-    return `<div class="list">${per.sources.map((s) => `<div class="row">
-      <span class="chip-src">${esc(s.name.slice(0, 4))}</span>
-      <div class="grow"><div class="flex"><b class="grow">${esc(s.name)}</b><b class="num ${s.balance < 0 ? 'neg' : ''}">${sar2(s.balance)}</b></div>
-        <div class="meta"><span class="up">+${sar(s.income)} in</span><span>−${sar(s.spent)} spent</span>${s.transfers ? `<span>${s.transfers > 0 ? '+' : '−'}${sar(Math.abs(s.transfers))} transfers</span>` : ''}${s.share ? `<span>${pctf(s.share)} of income</span>` : ''}</div></div></div>`).join('')}</div>
-      <div class="small muted mt">Figures for this month; balance is all-time (income − spending ± transfers).</div>`;
-  }
-
-  /* ---------- charts ---------- */
-  function paceChart(per) {
-    if (!per.budget && !per.spent) return '<div class="empty">No budget or spending for this month.</div>';
-    const W = chartW('half'), H = innerWidth <= 720 ? 200 : 230, L = 44, R = 14, T = 16, B = 24, n = per.days;
-    const upto = per.state === 'future' ? 0 : per.daysElapsed;
-    const actualEnd = upto ? per.daily[upto - 1].cum : 0;
-    const max = niceMax(Math.max(per.budget, per.projected, actualEnd) * 1.06);
-    const x = (i) => L + ((W - L - R) * i) / n, y = (v) => T + (H - T - B) * (1 - v / max);
-    const pts = [[0, 0], ...per.daily.slice(0, upto).map((d, i) => [i + 1, d.cum])];
-    const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join('');
-    const proj = per.state === 'current' && upto < n ? `<path d="M${x(upto)},${y(actualEnd)}L${x(n)},${y(per.projected)}" stroke="var(--s1)" stroke-width="2" stroke-dasharray="5 5" fill="none" opacity=".7"/>
-      <circle cx="${x(n)}" cy="${y(per.projected)}" r="4" fill="var(--surface-1)" stroke="var(--s1)" stroke-width="2"/>
-      <text class="axis-text" x="${x(n) - 6}" y="${y(per.projected) - 8}" text-anchor="end">Projected ${sar(per.projected)}</text>` : '';
-    const ticks = [0, max / 2, max];
-    const xl = (W < 420 ? [0, 14, n - 1] : [0, 7, 14, 21, n - 1]).filter((v, i, a) => v < n && a.indexOf(v) === i);
-    const hits = per.daily.map((d, i) => `<rect x="${x(i)}" y="${T}" width="${(W - L - R) / n}" height="${H - T - B}" fill="transparent" data-tt="${esc(ttRows(fdt(d.day, { weekday: 'short', day: 'numeric', month: 'short' }), [['Spent that day', sar2(d.spent)], ...(i < upto ? [['Spent so far', sar2(d.cum), 'var(--s1)']] : []), ['Even pace', sar(per.budget * (i + 1) / n)]]))}"/>`).join('');
-    return `<div class="legend" style="margin-bottom:6px"><span><i style="background:var(--s1)"></i>Cumulative spend</span><span><i class="dash"></i>Even pace to budget</span></div>
-      <div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative spending against the budget for ${esc(periodLabel(per))}">
-      ${ticks.map((v) => `<line class="gridline" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-text" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v >= 1000 ? (v / 1000).toFixed(v % 1000 ? 1 : 0) + 'K' : Math.round(v)}</text>`).join('')}
-      ${xl.map((i) => `<text class="axis-text" x="${x(i + 0.5)}" y="${H - 6}" text-anchor="middle">${fdt(addDays(per.start, i))}</text>`).join('')}
-      ${per.budget ? `<line x1="${L}" x2="${W - R}" y1="${y(per.budget)}" y2="${y(per.budget)}" stroke="var(--text-muted)" stroke-width="1" stroke-dasharray="2 4"/>
-        <text class="axis-text" x="${L + 4}" y="${y(per.budget) - 6}">Budget ${sar(per.budget)}</text>
-        <path d="M${x(0)},${y(0)}L${x(n)},${y(per.budget)}" stroke="var(--text-muted)" stroke-width="1.5" stroke-dasharray="5 4" fill="none"/>` : ''}
-      ${per.state === 'current' ? `<line x1="${x(upto)}" x2="${x(upto)}" y1="${T}" y2="${H - B}" stroke="var(--border-strong)" stroke-width="1"/><text class="axis-text" x="${x(upto)}" y="${T - 4}" text-anchor="middle">Today</text>` : ''}
-      ${proj}
-      ${upto ? `<path d="${line}" stroke="var(--s1)" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
-        <circle cx="${x(upto)}" cy="${y(actualEnd)}" r="4.5" fill="var(--s1)" stroke="var(--surface-1)" stroke-width="2"/>
-        <text class="axis-text" x="${x(upto) + 8}" y="${y(actualEnd) + 14}" style="fill:var(--text-primary);font-weight:600">${sar(actualEnd)}</text>` : ''}
-      ${hits}</svg></div>`;
-  }
-
-  function dailyChart(per) {
-    const W = chartW('full'), H = 170, L = 40, R = 8, T = 10, B = 22, n = per.days;
-    const max = niceMax(Math.max(50, ...per.daily.map((d) => d.spent)));
+  // Spending per day: one bar per day of the budget month, with the average and the even budget line
+  function dailyChart(per, F) {
+    const W = chartW('full'), H = innerWidth <= 720 ? 150 : 140, L = 40, R = 12, T = 12, B = 20, n = F.days.length;
+    const even = per.budget / per.days;
+    const max = niceMax(Math.max(even, ...F.days.map((d) => d.spent), 1) * 1.08);
     const bw = (W - L - R) / n, y = (v) => T + (H - T - B) * (1 - v / max);
-    const upto = per.state === 'future' ? 0 : per.daysElapsed;
-    const avg = upto ? per.spent / upto : 0;
-    return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Spending per day">
-      ${[0, max / 2, max].map((v) => `<line class="gridline" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-text" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${Math.round(v)}</text>`).join('')}
-      ${per.daily.map((d, i) => `<rect x="${L + i * bw}" y="${T}" width="${bw}" height="${H - T - B}" fill="transparent" data-tt="${esc(ttRows(fdt(d.day, { weekday: 'short', day: 'numeric', month: 'short' }), [['Spent', sar2(d.spent)], ['Purchases', String(d.count)]]))}"/>
-        <path d="${barPath(L + i * bw + bw * 0.18, y(d.spent), bw * 0.64, (H - T - B) * d.spent / max)}" fill="var(--s1)" pointer-events="none"/>
-        ${(i % (W < 420 ? 14 : 7) === 0 && i < n - 3) || i === n - 1 ? `<text class="axis-text" x="${L + i * bw + bw / 2}" y="${H - 6}" text-anchor="middle">${fdt(d.day)}</text>` : ''}`).join('')}
-      ${avg ? `<line x1="${L}" x2="${W - R}" y1="${y(avg)}" y2="${y(avg)}" stroke="var(--text-muted)" stroke-dasharray="4 4"/><text class="axis-text" x="${W - R}" y="${y(avg) - 5}" text-anchor="end">avg ${sar(avg)}/day</text>` : ''}
+    const step = W < 520 ? 7 : W < 900 ? 4 : 2;
+    return `<div class="card-head"><h3>Spending per day</h3>
+        <div class="legend"><span><i style="background:var(--accent)"></i>Spent</span><span><i class="dash"></i>Even budget ${sar(even)}/day</span>${F.elapsed ? `<span><i class="dash avg"></i>Average ${sar(F.avg)}/day</span>` : ''}${F.top ? `<span class="muted">Highest: ${fdt(F.top.day)} · ${sar2(F.top.spent)}</span>` : ''}</div></div>
+      <div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Spending per day this budget month">
+      ${[0, max / 2, max].map((v) => `<line class="gridline" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-text" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v >= 1000 ? (v / 1000).toFixed(v % 1000 ? 1 : 0) + 'K' : Math.round(v)}</text>`).join('')}
+      ${F.days.map((d, i) => {
+        const h = d.spent ? Math.max(2, y(0) - y(d.spent)) : 0, x = L + i * bw + bw * 0.18, w = Math.max(2, bw * 0.64);
+        return `${h ? `<path d="M${x},${y(0)}v${-(h - 4)}q0,-4 4,-4h${w - 8}q4,0 4,4v${h - 4}z" fill="var(--accent)"/>` : ''}
+          ${i % step === 0 || i === n - 1 ? `<text class="axis-text" x="${x + w / 2}" y="${H - 5}" text-anchor="middle">${fdt(d.day)}</text>` : ''}
+          <rect x="${L + i * bw}" y="${T}" width="${bw}" height="${H - T - B}" fill="transparent" data-tt="${esc(ttRows(fdt(d.day, { weekday: 'short', day: 'numeric', month: 'short' }), [['Spent', sar2(d.spent)], ['Expenses', String(d.count)]]))}"/>`;
+      }).join('')}
+      <line x1="${L}" x2="${W - R}" y1="${y(even)}" y2="${y(even)}" stroke="var(--text-muted)" stroke-dasharray="4 4"/>
+      ${F.elapsed ? `<line x1="${L}" x2="${L + F.elapsed * bw}" y1="${y(F.avg)}" y2="${y(F.avg)}" stroke="var(--s2)" stroke-width="1.5" stroke-dasharray="2 3"/>` : ''}
+      ${per.state === 'current' ? `<line x1="${L + F.elapsed * bw}" x2="${L + F.elapsed * bw}" y1="${T}" y2="${y(0)}" stroke="var(--border-strong)"/><text class="axis-text" x="${L + F.elapsed * bw + 4}" y="${T + 8}">today</text>` : ''}
       </svg></div>`;
   }
 
-  function planChart(mon) {
-    const rows = mon.rows; if (!rows.length) return '<div class="empty">No plan months.</div>';
-    const W = chartW('full'), H = innerWidth <= 720 ? 210 : 250, L = 44, R = 16, T = 14, B = 24, n = rows.length;
-    const max = niceMax(Math.max(...rows.map((r) => Math.max(r.planCum, r.actualCum || 0))) * 1.05);
-    const x = (i) => L + ((W - L - R) * (i + 0.5)) / n, y = (v) => T + (H - T - B) * (1 - v / max);
-    const path = (pts) => pts.map((p, i) => `${i ? 'L' : 'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join('');
-    const plan = rows.map((r, i) => [i, r.planCum]);
-    const act = rows.map((r, i) => [i, r.actualCum]).filter((p) => p[1] != null);
-    return `<div class="legend" style="margin-bottom:6px"><span><i style="background:var(--s2)"></i>Plan (cumulative)</span><span><i style="background:var(--s1)"></i>Actual (cumulative)</span></div>
-      <div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative savings, plan against actual">
-      ${[0, max / 2, max].map((v) => `<line class="gridline" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-text" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v ? Math.round(v / 1000) + 'K' : '0'}</text>`).join('')}
-      ${rows.map((r, i) => `<text class="axis-text" x="${x(i)}" y="${H - 6}" text-anchor="middle">${fdt(r.start)}</text>`).join('')}
-      <path d="${path(plan)}" stroke="var(--s2)" stroke-width="2" fill="none"/>
-      ${plan.map((p) => `<circle cx="${x(p[0])}" cy="${y(p[1])}" r="4" fill="var(--s2)" stroke="var(--surface-1)" stroke-width="2"/>`).join('')}
-      ${act.length ? `<path d="${path(act)}" stroke="var(--s1)" stroke-width="2.5" fill="none"/>${act.map((p) => `<circle cx="${x(p[0])}" cy="${y(p[1])}" r="4.5" fill="var(--s1)" stroke="var(--surface-1)" stroke-width="2"/>`).join('')}` : ''}
-      <text class="axis-text" x="${x(n - 1)}" y="${y(plan[n - 1][1]) - 10}" text-anchor="end">${sar(plan[n - 1][1])}</text>
-      ${rows.map((r, i) => `<rect x="${L + ((W - L - R) * i) / n}" y="${T}" width="${(W - L - R) / n}" height="${H - T - B}" fill="transparent" data-tt="${esc(ttRows(`${fdt(r.start)} – ${fdt(r.last)}`, [['Plan', sar(r.planCum), 'var(--s2)'], ...(r.actualCum != null ? [['Actual', sar(r.actualCum), 'var(--s1)'], ['Gap', sar(r.actualCum - r.planCum)]] : [['Actual', 'not started']])]))}"/>`).join('')}
-      </svg></div>`;
+  // the "Spent This Period" doughnut
+  function spentDonut(per) {
+    const cats = per.categories.map((c, i) => ({ ...c, color: catColor(i) }));
+    const total = per.spent, R = 62, r = 42, C = 76;
+    let a0 = -Math.PI / 2;
+    const arcs = total > 0 ? cats.filter((c) => c.spent > 0).map((c) => {
+      const a1 = a0 + (c.spent / total) * Math.PI * 2, large = a1 - a0 > Math.PI ? 1 : 0;
+      const p = (a, rad) => `${(C + rad * Math.cos(a)).toFixed(2)},${(C + rad * Math.sin(a)).toFixed(2)}`;
+      const d = a1 - a0 >= Math.PI * 2 - 1e-6
+        ? `M${C - R},${C}a${R},${R} 0 1,0 ${2 * R},0a${R},${R} 0 1,0 ${-2 * R},0M${C - r},${C}a${r},${r} 0 1,1 ${2 * r},0a${r},${r} 0 1,1 ${-2 * r},0`
+        : `M${p(a0, R)}A${R},${R} 0 ${large} 1 ${p(a1, R)}L${p(a1, r)}A${r},${r} 0 ${large} 0 ${p(a0, r)}Z`;
+      a0 = a1;
+      return `<path d="${d}" fill="${c.color}" stroke="var(--surface-1)" stroke-width="2" data-tt="${esc(ttRows(c.name, [['Spent', sar2(c.spent)], ['Share', pctf(c.spent / total)]]))}"/>`;
+    }).join('') : `<circle cx="${C}" cy="${C}" r="${(R + r) / 2}" fill="none" stroke="var(--surface-3)" stroke-width="${R - r}"/>`;
+    return `<div class="card-head"><h3>Spent this period</h3><span class="sub">by category</span></div>
+      <div class="donut-wrap">
+        <div class="donut"><svg viewBox="0 0 ${2 * C} ${2 * C}" role="img" aria-label="Spent this period by category">${arcs}</svg>
+          <div class="donut-c"><b class="num">${num0(total)}</b><span>SAR spent</span></div></div>
+        <div class="donut-legend">${cats.map((c) => `<div class="${c.spent ? '' : 'muted'}"><i style="background:${c.color}"></i><span>${esc(c.name)}</span><b class="num">${num0(c.spent)}</b><em class="num">${total ? pctf(c.spent / total) : '—'}</em></div>`).join('')}</div>
+      </div>`;
   }
 
-  /* ---------- Transactions ---------- */
+  // Dashboard B15:H20 + the "Income vs. Spending by Source" chart
+  function sourceTable(per) {
+    const S2 = per.sources, ti = S2.reduce((s, x) => s + x.income, 0), ts = S2.reduce((s, x) => s + x.spent, 0);
+    const tt = S2.reduce((s, x) => s + x.transfers, 0), tb = S2.reduce((s, x) => s + x.balance, 0);
+    // Dashboard!H16: spent ÷ income, red if spent > income, amber at ≥85%, green otherwise
+    const svi = (x) => { const f = x.income === 0 ? (x.spent > 0 ? 1 : 0) : x.spent / x.income; const c = x.spent > x.income ? 'bad' : x.spent >= 0.85 * x.income && x.spent > 0 ? 'warn' : 'good'; return bar(f, `var(--${c})`, ttRows(x.name, [['Income', sar2(x.income)], ['Spent', sar2(x.spent)], ['Spent vs income', x.income ? pctf(x.spent / x.income) : '—']])); };
+    return `<div class="card-head"><h3>Accounts</h3><span class="sub">income &amp; spending this period · balance all time</span></div>
+      <div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Source</th><th class="r">Income</th><th class="r">Spent</th><th class="r">Transfers</th><th class="r">Balance</th><th class="r">% of Income</th><th class="w-bar">Spent vs income</th></tr></thead><tbody>
+      ${S2.map((x) => `<tr><td>${esc(x.name)}</td><td class="r num">${num2(x.income)}</td><td class="r num">${num2(x.spent)}</td><td class="r num ${x.transfers < 0 ? 'neg' : ''}">${x.transfers ? (x.transfers > 0 ? '+' : '') + num2(x.transfers) : '—'}</td><td class="r num ${sign(x.balance)}"><b>${num2(x.balance)}</b></td><td class="r num">${pctf(x.share)}</td><td class="w-bar">${svi(x)}</td></tr>`).join('')}
+      </tbody><tfoot><tr><td><b>Total</b></td><td class="r num"><b>${num2(ti)}</b></td><td class="r num"><b>${num2(ts)}</b></td><td class="r num">${tt ? num2(tt) : '—'}</td><td class="r num"><b>${num2(tb)}</b></td><td class="r num">${ti ? '100%' : '0%'}</td><td></td></tr></tfoot></table></div>`;
+  }
+
+  // Dashboard B22:F43
+  function subTable(per) {
+    const all = per.subs, used = all.filter((s) => s.spent).sort((a, b) => b.spent - a.spent);
+    const list = UI.subsAll ? all : used;
+    const ci = (name) => per.categories.findIndex((c) => c.name === name);
+    return `<div class="card-head"><h3>Subcategories</h3><button class="btn sm ghost" data-act="subs-all">${UI.subsAll ? `Only with spending (${used.length})` : `Show all ${all.length}`}</button></div>
+      <div class="table-wrap scroll-y"><table class="tbl ftbl sticky"><thead><tr><th>Subcategory</th><th>Category</th><th class="r">Spent</th><th class="r">% of Total</th><th class="w-bar">Share</th></tr></thead><tbody>
+      ${list.length ? list.map((s) => `<tr class="${s.spent ? '' : 'future'}"><td>${esc(s.name)}</td><td><span class="dot" style="background:${catColor(Math.max(0, ci(s.category)))}"></span>${esc(s.category)}</td><td class="r num">${num2(s.spent)}</td><td class="r num">${pctf(s.share)}</td><td class="w-bar">${bar(s.share, 'var(--accent)')}</td></tr>`).join('') : '<tr><td colspan="5" class="muted">No spending this period.</td></tr>'}
+      </tbody></table></div>`;
+  }
+
+  /* ---------- Transactions sheet ---------- */
   function finTx(M) {
     const f = UI.ftx, fin = S.fin;
     let rows = (f.scope === 'all' ? fin.tx : M.per.tx).slice();
-    const kind = (t) => (t.refund ? 'Refund' : t.type);
-    if (f.type) rows = rows.filter((t) => kind(t) === f.type);
+    if (f.type) rows = rows.filter((t) => t.type === f.type);
     if (f.source) rows = rows.filter((t) => t.source === f.source || t.to === f.source);
     if (f.category) rows = rows.filter((t) => t.category === f.category);
     if (f.sub) rows = rows.filter((t) => t.sub === f.sub);
     if (f.q) { const q = f.q.toLowerCase(); rows = rows.filter((t) => [t.note, t.category, t.sub, t.source, t.to, String(t.amount)].some((v) => (v || '').toLowerCase().includes(q))); }
     rows.sort((a, b) => b.date.localeCompare(a.date) || b.row - a.row);
     UI.ftxRows = rows;
-    const flagged = new Map(M.ins.filter((i) => i.ref).map((i) => [i.ref, i.title]));
-    const total = (type) => rows.filter((t) => kind(t) === type).reduce((s, t) => s + Math.abs(t.amount), 0);
+    const total = (type) => rows.filter((t) => t.type === type).reduce((s, t) => s + t.amount, 0);
     const opt = (k, list, label) => `<select class="input" data-ftx="${k}" aria-label="${label}"><option value="">${label}</option>${list.map((v) => `<option ${f[k] === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
     const subs = fin.subcats.filter((s) => !f.category || s.category === f.category).map((s) => s.name);
-    return `
-      ${f.scope !== 'all' ? `<div class="card"><div class="card-head"><h3>Spending per day</h3><span class="sub">${periodLabel(M.per)}</span></div>${dailyChart(M.per)}</div>` : ''}
-      <div class="card mt">
-        <div class="section-head"><h3>Transactions</h3><div class="tools">
-          <input class="input" data-ftx="q" type="search" placeholder="Search notes, amounts…" value="${esc(f.q)}" style="width:180px">
-          <select class="input" data-ftx="scope" aria-label="Range"><option value="">This month</option><option value="all" ${f.scope === 'all' ? 'selected' : ''}>All time</option></select>
-          ${opt('type', ['Income', 'Expense', 'Refund', 'Transfer'], 'All types')}
-          ${opt('source', fin.sources, 'All accounts')}
+    const ci = (name) => fin.categories.findIndex((c) => c.name === name);
+    return `<div class="card tx-card">
+        <div class="tx-tools">
+          <input class="input" data-ftx="q" type="search" placeholder="Search notes, amounts…" value="${esc(f.q)}">
+          <select class="input" data-ftx="scope" aria-label="Range"><option value="">This period</option><option value="all" ${f.scope === 'all' ? 'selected' : ''}>All time</option></select>
+          ${opt('type', ['Income', 'Expense', 'Transfer'], 'All types')}
+          ${opt('source', fin.sources, 'All sources')}
           ${opt('category', fin.categories.map((c) => c.name), 'All categories')}
           ${opt('sub', subs, 'All subcategories')}
-          <button class="btn" data-act="ftx-csv" title="Export these rows">${ic('down')} CSV</button>
-        </div></div>
-        <div class="flex small" style="flex-wrap:wrap;margin-bottom:8px">
+          <button class="btn" data-act="ftx-csv" title="Export these rows">${ic('down')}<span class="lbl">CSV</span></button>
+        </div>
+        ${f.scope !== 'all' ? (() => { const F = periodFacts(M.per, M.t); return `<div class="tx-facts">
+          <div><span>Expenses</span><b class="num">${F.exp.length}</b></div>
+          <div><span>Days with spending</span><b class="num">${F.active} / ${F.elapsed || 0}</b></div>
+          <div><span>Average per day</span><b class="num">${sar(F.avg)}</b></div>
+          <div><span>Highest day</span><b class="num">${F.top ? `${sar2(F.top.spent)}` : '—'}</b><em>${F.top ? fdt(F.top.day) : ''}</em></div>
+          <div><span>Largest expense</span><b class="num">${F.big ? sar2(F.big.amount) : '—'}</b><em dir="auto">${F.big ? esc(F.big.note || F.big.sub) : ''}</em></div>
+        </div>`; })() : ''}
+        <div class="tx-sum">
           <span class="pill">${rows.length} rows</span>
           <span class="pill good">+${sar2(total('Income'))} income</span>
-          ${total('Expense') || !total('Refund') ? `<span class="pill">−${sar2(total('Expense'))} spent</span>` : ''}
-          ${total('Refund') ? `<span class="pill good">+${sar2(total('Refund'))} refunded</span>` : ''}
-          ${total('Transfer') ? `<span class="pill info">${sar2(total('Transfer'))} transferred</span>` : ''}
-          <span class="spacer"></span><span class="muted">Add or edit transactions in the Fin Tracking sheet: the app picks them up within a minute, or press Refresh.</span>
+          <span class="pill">−${sar2(total('Expense'))} expense</span>
+          ${total('Transfer') ? `<span class="pill info">⇄ ${sar2(total('Transfer'))} transfer</span>` : ''}
         </div>
-        <div class="table-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Type</th><th>Account</th><th>Category</th><th>Note</th><th class="r">Amount</th></tr></thead><tbody>
-        ${rows.length ? rows.map((t) => {
-          const flag = flagged.get(t.row);
-          return `<tr class="${flag ? 'flag' : ''}" ${flag ? `data-tt="${esc(`<div class='tt-title'>Flagged</div>${esc(flag)}`)}"` : ''}>
-            <td class="num" style="white-space:nowrap">${fdt(t.date, { weekday: 'short', day: 'numeric', month: 'short' })}</td>
-            <td><span class="pill ${t.type === 'Income' || t.refund ? 'good' : t.type === 'Transfer' ? 'info' : ''}">${esc(kind(t))}</span></td>
-            <td style="white-space:nowrap">${esc(t.source)}${t.type === 'Transfer' ? ` → ${t.to ? esc(t.to) : '<span class="due over">?</span>'}` : ''}</td>
-            <td>${t.category ? `${esc(t.category)}<div class="small muted">${esc(t.sub)}</div>` : '<span class="muted">—</span>'}</td>
-            <td class="note" dir="auto">${flag ? `<span class="lock">${ic('alert')}</span> ` : ''}${esc(t.note)}</td>
-            <td class="r num amount ${t.type === 'Income' || t.refund ? 'in' : ''}" style="white-space:nowrap">${t.type === 'Income' || t.refund ? '+' : t.type === 'Expense' ? '−' : '⇄ '}${sar2(Math.abs(t.amount))}</td></tr>`;
-        }).join('') : '<tr><td colspan="6" class="muted">No transactions match.</td></tr>'}
+        <div class="table-wrap tx-scroll"><table class="tbl ftbl sticky"><thead><tr><th>Date</th><th>Type</th><th>Source</th><th>Category</th><th>Subcategory</th><th>Note</th><th class="r">Amount</th></tr></thead><tbody>
+        ${rows.length ? rows.map((t) => `<tr>
+            <td class="num nowrap">${fdt(t.date, { weekday: 'short', day: 'numeric', month: 'short' })}</td>
+            <td><span class="pill ${t.type === 'Income' ? 'good' : t.type === 'Transfer' ? 'info' : ''}">${esc(t.type)}</span></td>
+            <td class="nowrap">${esc(t.source)}${t.type === 'Transfer' ? ` → ${t.to ? esc(t.to) : '—'}` : ''}</td>
+            <td class="nowrap">${t.category ? `<span class="dot" style="background:${catColor(Math.max(0, ci(t.category)))}"></span>${esc(t.category)}` : '<span class="muted">—</span>'}</td>
+            <td class="nowrap">${t.sub ? esc(t.sub) : '<span class="muted">—</span>'}</td>
+            <td class="note" dir="auto">${esc(t.note)}</td>
+            <td class="r num amount nowrap ${t.type === 'Income' ? 'in' : ''}">${t.type === 'Income' ? '+' : t.type === 'Expense' ? '−' : '⇄ '}${num2(t.amount)}</td></tr>`).join('') : '<tr><td colspan="7" class="muted">No transactions match.</td></tr>'}
         </tbody></table></div>
+        <div class="small muted tx-foot">Add or edit transactions in the Fin Tracking sheet. The app picks them up within a minute, or press Refresh.</div>
       </div>`;
   }
 
-  /* ---------- Budget ---------- */
-  function finBudget(M) {
-    const fin = S.fin, per = M.per;
-    const periods = M.mon.rows.filter((r) => r.started).map((r) => FE.period(fin, r.start, M.t));
-    const closed = periods.filter((p) => p.state === 'closed');
-    const avg = closed.length ? closed.reduce((s, p) => s + p.spent, 0) / closed.length : null;
-    const base = fin.categories.reduce((s, c) => s + c.budget, 0);
-    const extras = per.budget - base;
-    return `
-      <div class="grid kpis">
-        ${kpi('Monthly budget', sar(base), `${fin.categories.length} categories`)}
-        ${kpi('Planned extras', sar(extras), extras ? 'one-off or temporary, this month' : 'none this month')}
-        ${kpi('Budget this month', sar(per.budget), periodLabel(per))}
-        ${kpi('Spent this month', sar(per.spent), `${pctf(per.used)} used`, per.used > 1 ? 'alert' : per.used >= 0.85 ? 'warnv' : '')}
-        ${kpi('Average month', avg == null ? '—' : sar(avg), avg == null ? 'shows after the first full month' : `${closed.length} closed month${closed.length === 1 ? '' : 's'}`)}
-        ${kpi('Uncategorised', sar(per.uncategorized), 'spent without a category', per.uncategorized ? 'warnv' : '')}
-      </div>
-      <div class="card mt"><div class="card-head"><h3>Category budgets</h3><span class="sub">${periodLabel(per)}</span></div>
-        <div class="table-wrap"><table class="tbl"><thead><tr><th>Category</th><th class="r">Monthly</th><th class="r">Extras</th><th class="r">Spent</th><th class="r">Remaining</th><th style="min-width:140px">Used</th><th>Status</th><th>Subcategories</th></tr></thead><tbody>
-        ${per.categories.map((c) => {
-          const [cls, label, icon] = catStatus(c, per);
-          return `<tr><td><b>${esc(c.name)}</b></td><td class="r num">${sar(c.base)}</td><td class="r num">${c.planned ? sar(c.planned) : '—'}</td><td class="r num">${sar2(c.spent)}</td>
-            <td class="r num ${c.remaining < 0 ? 'neg' : ''}">${sar2(c.remaining)}</td>
-            <td><div class="flex"><div class="meter" style="flex:1">${c.budget || c.spent ? `<i class="${cls}" style="width:${Math.min(100, (c.budget ? c.pct : 1) * 100)}%"></i>` : ''}</div><span class="num small">${c.budget ? pctf(c.pct) : '—'}</span></div></td>
-            <td><span class="pill ${cls}">${ic(icon)} ${label}</span></td>
-            <td class="small muted">${fin.subcats.filter((s) => s.category === c.name).map((s) => esc(s.name)).join(' · ')}</td></tr>`;
-        }).join('')}</tbody>
-        <tfoot><tr><td><b>Total</b></td><td class="r num"><b>${sar(base)}</b></td><td class="r num">${extras ? sar(extras) : '—'}</td><td class="r num"><b>${sar2(per.spent)}</b></td><td class="r num ${per.remaining < 0 ? 'neg' : ''}"><b>${sar2(per.remaining)}</b></td><td><span class="num small">${pctf(per.used)}</span></td><td colspan="2"></td></tr></tfoot></table></div></div>
-      <div class="grid two-col mt">
-        <div class="card"><div class="card-head"><h3>Budget used by month</h3><span class="sub">% of each category's budget</span></div>
-          ${periods.length ? `<div class="table-wrap"><table class="tbl heat"><thead><tr><th>Category</th>${periods.map((p) => `<th class="r" title="${esc(periodLabel(p))}">${fdt(p.start)}</th>`).join('')}</tr></thead><tbody>
-            ${fin.categories.map((c) => `<tr><td>${esc(c.name)}</td>${periods.map((p) => { const x = p.categories.find((k) => k.name === c.name); const none = !x.budget && !x.spent; const cls = none ? '' : ST[x.status][0];
-              return `<td class="r num"><span class="heat-cell ${cls}" data-tt="${esc(ttRows(`${c.name} · ${periodLabel(p)}`, [['Spent', sar2(x.spent)], ['Budget', sar2(x.budget)]]))}">${none ? '—' : x.budget ? pctf(x.pct) : 'no budget'}</span></td>`; }).join('')}</tr>`).join('')}
-            <tr><td><b>Total</b></td>${periods.map((p) => `<td class="r num"><b>${pctf(p.used)}</b></td>`).join('')}</tr>
-          </tbody></table></div>` : '<div class="empty">No months yet.</div>'}
-        </div>
-        <div class="card"><div class="card-head"><h3>Planned extra budgets</h3><span class="sub">from the Budget sheet</span></div>
-          ${fin.planned.length ? `<div class="list">${fin.planned.map((p) => `<div class="row"><div class="grow"><div class="title">${esc(p.item || p.category)}</div><div class="meta"><span>${esc(p.category)}</span><span>${fdt(p.from)} → ${p.to ? fdt(p.to) : 'ongoing'}</span></div></div><b class="num">${sar(p.amount)}/mo</b></div>`).join('')}</div>`
-            : '<div class="empty"><strong>No planned extras</strong>Add a row to the PlannedBudgets table in the workbook for a one-off purchase or a temporary budget. It shows up here and is added to that month\'s budget.</div>'}
-        </div>
-      </div>`;
-  }
-
-  /* ---------- Savings plan ---------- */
+  /* ---------- Savings plan: the Monthly sheet + Wealth "Savings Plan vs Actual" ---------- */
   function finSavings(M) {
-    const { mon, wl } = M, r = S.fin.ref;
-    const ahead = wl.plan.gap >= 0;
+    const { mon, wl } = M, T = mon.totals, last = mon.rows[mon.rows.length - 1], pl = wl.plan;
+    const kp = (label, value, hint, cls = '') => `<div class="card kpi ${cls}"><div class="label">${label}</div><div class="value num">${value}</div><div class="hint">${hint}</div></div>`;
+    const cell = (v, cls = '') => (v == null ? '<td class="r"></td>' : `<td class="r num ${cls}">${num2(v)}</td>`);
     return `
-      <div class="grid kpis">
-        ${kpi('Plan at plan end', sar(wl.plan.atEnd), r.planEnd ? `by ${fdt(r.planEnd, { day: 'numeric', month: 'short', year: 'numeric' })}` : '')}
-        ${kpi('Plan to date', sar(wl.plan.toDate), 'where the plan expects you now')}
-        ${kpi('Actual (SAR accounts)', sar(wl.plan.actual), 'income − spending, all time')}
-        ${kpi(ahead ? 'Ahead of plan' : 'Behind plan', sar(Math.abs(wl.plan.gap)), ahead ? 'actual − plan to date' : 'catch up to stay on track', ahead ? '' : 'alert')}
-        ${kpi('Actual + gold', sar(wl.plan.actualPlusGold), `gold ${sar(wl.plan.gold)} if sold`)}
-        ${kpi('Opening balance', sar(mon.opening), r.settlement ? `settled ${fdt(r.settlement)}` : '')}
+      <div class="grid kpis fin-kpis">
+        ${kp('SAR Actual (account balances)', sar2(pl.actual), `plan to date ${sar2(pl.toDate)}`)}
+        ${kp('Gap (Actual − Plan to date)', `${pl.gap >= 0 ? '+' : ''}${sar2(pl.gap)}`, pl.gap >= 0 ? 'ahead of plan' : 'behind plan', sign(pl.gap))}
+        ${kp('SAR Plan at plan end date', sar2(pl.atEnd), last ? `by ${fdtY(last.last)}` : '')}
+        ${kp('SAR Actual + Gold', sar2(pl.actualPlusGold), `gold if sold ${sar2(pl.gold)}`)}
+        ${kp('Saved so far', sar2(T.saved), 'income − spent, months started', sign(T.saved))}
+        ${kp('Opening balances', sar2(mon.opening), `settled on ${fdtY(S.fin.ref.settlement)}`)}
       </div>
-      <div class="card mt"><div class="card-head"><h3>Savings: plan vs actual</h3><span class="sub">${esc(r.planNote || '')}</span></div>${planChart(mon)}</div>
-      <div class="card mt"><div class="card-head"><h3>Month by month</h3><span class="sub">salary ${sar(r.salary)}${r.fullSalary && r.fullSalaryStart ? ` → ${sar(r.fullSalary)} from ${fdt(r.fullSalaryStart, { month: 'short', year: 'numeric' })}` : ''}</span></div>
-        <div class="table-wrap"><table class="tbl"><thead><tr><th>Month</th><th class="r">Expected salary</th><th class="r">Income</th><th class="r">Budget</th><th class="r">Spent</th><th class="r">Variance</th><th class="r">Saved</th><th>Status</th><th class="r">Planned saving</th><th class="r">Plan (cum.)</th><th class="r">Actual (cum.)</th></tr></thead><tbody>
-        ${mon.rows.map((x) => `<tr class="${x.current ? 'current' : ''} ${x.started ? '' : 'future'}">
-          <td style="white-space:nowrap"><b>${fdt(x.start)} – ${fdt(x.last)}</b>${x.current ? ' <span class="pill info">now</span>' : ''}</td>
-          <td class="r num">${sar(x.expected)}</td><td class="r num">${x.started ? sar2(x.income) : '—'}</td><td class="r num">${sar(x.budget)}</td><td class="r num">${x.started ? sar2(x.spent) : '—'}</td>
-          <td class="r num ${x.variance < 0 ? 'neg' : ''}">${x.variance == null ? '—' : sar2(x.variance)}</td>
-          <td class="r num">${x.saved == null ? '—' : sar2(x.saved)}</td>
-          <td>${x.status ? `<span class="pill ${x.variance >= 0 ? 'good' : 'bad'}">${ic(x.variance >= 0 ? 'check' : 'alert')} ${x.status}</span>` : ''}</td>
-          <td class="r num">${sar(x.plannedSaving)}</td><td class="r num">${sar2(x.planCum)}</td><td class="r num">${x.actualCum == null ? '—' : `<b>${sar2(x.actualCum)}</b>`}</td></tr>`).join('')}
-        </tbody><tfoot><tr><td><b>Total</b></td><td class="r num">${sar(mon.totals.expected)}</td><td class="r num">${sar2(mon.totals.income)}</td><td class="r num">${sar(mon.totals.budget)}</td><td class="r num">${sar2(mon.totals.spent)}</td><td class="r num">${sar2(mon.totals.variance)}</td><td class="r num">${sar2(mon.totals.saved)}</td><td></td><td class="r num">${sar(mon.totals.plannedSaving)}</td><td colspan="2"></td></tr></tfoot></table></div></div>`;
+      <div class="card mt">
+        <div class="card-head"><h3>SAR plan vs SAR actual (cumulative)</h3><div class="legend"><span><i style="background:var(--s2)"></i>Plan</span><span><i style="background:var(--s1)"></i>Actual</span></div></div>
+        ${planChart(mon)}
+      </div>
+      <div class="card mt">
+        <div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Period start</th><th class="r">Expected Salary</th><th class="r">Income Received</th><th class="r">Budget</th><th class="r">Spent</th><th class="r">Budget Variance</th><th class="r">Saved</th><th>Status</th><th class="r">Planned Saving</th><th class="r">SAR Plan (cum.)</th><th class="r">SAR Actual (cum.)</th></tr></thead><tbody>
+        ${mon.rows.map((r) => `<tr class="${r.current ? 'current' : r.started ? '' : 'future'}">
+          <td class="nowrap">${fdt(r.start)} – ${fdt(r.last)}${r.current ? ' <span class="pill info">now</span>' : ''}</td>
+          ${cell(r.expected)}${cell(r.income)}${cell(r.budget)}${cell(r.spent)}
+          ${cell(r.variance, r.variance == null ? '' : sign(r.variance))}${cell(r.saved, r.saved == null ? '' : sign(r.saved))}
+          <td>${r.status ? `<span class="pill ${r.status === 'Under budget' ? 'good' : 'bad'}">${ic(r.status === 'Under budget' ? 'check' : 'alert')}${r.status}</span>` : ''}</td>
+          ${cell(r.plannedSaving)}${cell(r.planCum)}${cell(r.actualCum)}</tr>`).join('')}
+        </tbody><tfoot><tr><td><b>Total</b></td>${cell(T.expected)}${cell(T.income)}${cell(T.budget)}${cell(T.spent)}${cell(T.variance, sign(T.variance))}${cell(T.saved, sign(T.saved))}<td></td>${cell(T.plannedSaving)}<td></td><td></td></tr>
+        <tr><td colspan="3" class="muted">Opening balances (settled on the settlement date)</td><td class="r num" colspan="1">${num2(mon.opening)}</td><td colspan="7"></td></tr></tfoot></table></div>
+      </div>`;
   }
 
-  /* ---------- Wealth & Zakat ---------- */
+  function planChart(mon) {
+    const rows = mon.rows; if (!rows.length) return '<div class="empty">No plan months.</div>';
+    const W = chartW('full'), H = innerWidth <= 720 ? 170 : 180, L = 44, R = 16, T = 16, B = 22, n = rows.length;
+    const max = niceMax(Math.max(...rows.map((r) => Math.max(r.planCum, r.actualCum || 0))) * 1.05);
+    const x = (i) => L + ((W - L - R) * (i + 0.5)) / n, y = (v) => T + (H - T - B) * (1 - v / max);
+    const path = (pts) => pts.map((p, i) => `${i ? 'L' : 'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join('');
+    const plan = rows.map((r, i) => [i, r.planCum]);
+    const act = rows.map((r, i) => [i, r.actualCum]).filter((p) => p[1] != null);
+    return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative SAR plan against actual">
+      ${[0, max / 2, max].map((v) => `<line class="gridline" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-text" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v ? Math.round(v / 1000) + 'K' : '0'}</text>`).join('')}
+      ${rows.map((r, i) => `<text class="axis-text" x="${x(i)}" y="${H - 5}" text-anchor="middle">${fdt(r.start)}</text>`).join('')}
+      <path d="${path(plan)}" stroke="var(--s2)" stroke-width="2" fill="none"/>
+      ${plan.map((p) => `<circle cx="${x(p[0])}" cy="${y(p[1])}" r="4" fill="var(--s2)" stroke="var(--surface-1)" stroke-width="2"/>`).join('')}
+      ${act.length ? `<path d="${path(act)}" stroke="var(--s1)" stroke-width="2" fill="none"/>${act.map((p) => `<circle cx="${x(p[0])}" cy="${y(p[1])}" r="4.5" fill="var(--s1)" stroke="var(--surface-1)" stroke-width="2"/>`).join('')}
+        <text class="axis-text" x="${x(act[act.length - 1][0])}" y="${y(act[act.length - 1][1]) - 10}" text-anchor="middle" style="fill:var(--s1);font-weight:600">${sar(act[act.length - 1][1])}</text>` : ''}
+      <text class="axis-text" x="${x(n - 1)}" y="${y(plan[n - 1][1]) - 10}" text-anchor="end">${sar(plan[n - 1][1])}</text>
+      ${rows.map((r, i) => `<rect x="${L + ((W - L - R) * i) / n}" y="${T}" width="${(W - L - R) / n}" height="${H - T - B}" fill="transparent" data-tt="${esc(ttRows(`${fdt(r.start)} – ${fdt(r.last)}`, [['SAR plan', sar2(r.planCum), 'var(--s2)'], ...(r.actualCum != null ? [['SAR actual', sar2(r.actualCum), 'var(--s1)']] : [['SAR actual', 'not started']])]))}"/>`).join('')}
+      </svg></div>`;
+  }
+
+  /* ---------- Wealth sheet ---------- */
   function finWealth(M) {
-    const { wl } = M, r = S.fin.ref, z = wl.zakat;
-    const parts = [
-      { label: 'SAR accounts', value: wl.sar, c: 'var(--s1)' },
-      { label: 'EGP cash', value: wl.items.find((i) => i.key === 'egp').value, c: 'var(--s2)' },
-      { label: 'USD cash', value: wl.items.find((i) => i.key === 'usd').value, c: 'var(--s3)' },
-      { label: 'Gold', value: wl.gold, c: 'var(--s4)' },
-    ];
-    const pos = parts.filter((p) => p.value > 0), tot = pos.reduce((s, p) => s + p.value, 0);
-    const egpShown = (v) => `${Math.round(v).toLocaleString('en-US')} EGP`;
-    return `
-      <div class="grid kpis">
-        ${kpi('Net worth', sar(wl.total), 'zakatable wealth')}
-        ${kpi('With money owed', sar(wl.totalWithOwed), `${sar(wl.owedTotal)} owed to you`)}
-        ${kpi('SAR accounts', sar(wl.sar), 'income − spending')}
-        ${kpi('Gold if sold', sar(wl.gold), `after ${(r.goldLoss * 100).toFixed(1)}% sale loss`)}
-        ${kpi('Zakat due', sar(z.amount, 2), z.due ? `around ${fdt(z.due, { day: 'numeric', month: 'short', year: 'numeric' })}` : 'set the hawl start in Reference', '')}
-        ${kpi('Set aside monthly', sar(z.perMonth, 2), z.daysLeft != null ? `${z.daysLeft} days left` : '')}
+    const { wl } = M, r = S.fin.ref, z = wl.zakat, pl = wl.plan;
+    const row = (label, amount, value, cls = '') => `<div class="krow ${cls}"><span>${label}</span><em class="num">${amount}</em><b class="num">${value}</b></div>`;
+    const kv = (label, value, cls = '') => `<div class="krow two ${cls}"><span>${label}</span><b class="num">${value}</b></div>`;
+    const comp = wl.items.filter((x) => !x.gold).concat([{ key: 'gold', label: 'Gold (if sold)', value: wl.gold }]).filter((x) => x.value > 0);
+    const unitFmt = (x) => (x.unit === 'g' ? `${num2(x.amount)} g` : `${num2(x.amount)} ${x.unit}`);
+    const tot = Math.max(1, wl.total);
+    return `<div class="fin-grid">
+      <div class="card span-4">
+        <div class="card-head"><h3>Wealth</h3><span class="sub">value in SAR</span></div>
+        <div class="big num">${sar2(wl.total)}<small>Total wealth I own (zakatable)</small></div>
+        <div class="stack" role="img" aria-label="Wealth by item">${comp.map((x, i) => `<i style="width:${(x.value / tot) * 100}%;background:var(--s${i + 1})" data-tt="${esc(ttRows(x.label, [['Value', sar2(x.value)], ['Share', pctf(x.value / tot)]]))}"></i>`).join('')}</div>
+        <div class="legend mb">${comp.map((x, i) => `<span><i style="background:var(--s${i + 1})"></i>${esc(x.label)}</span>`).join('')}</div>
+        <div class="klist">
+          ${wl.items.map((x) => row(esc(x.label), unitFmt(x), num2(x.value))).join('')}
+          ${row(`Total gold if sold (after ${(r.goldLoss * 100).toFixed(1)}% loss)`, '', num2(wl.gold), 'sum')}
+          ${row('Total wealth I own (zakatable)', '', num2(wl.total), 'sum strong')}
+          ${wl.owed.map((o) => row(`Owed to me: ${esc(o.name)} <span class="muted">(not in zakat)</span>`, `${num2(o.amount)} ${o.currency}`, num2(o.value))).join('')}
+          ${row('Total including money owed to me', '', num2(wl.totalWithOwed), 'sum')}
+        </div>
       </div>
-      <div class="grid two-col mt">
-        <div class="card"><div class="card-head"><h3>What you own</h3><span class="sub">in SAR</span></div>
-          ${tot ? `<div class="alloc-bar" style="height:16px;border-radius:8px">${pos.map((p) => `<div style="width:${(p.value / tot) * 100}%;background:${p.c}" data-tt="${esc(ttRows(p.label, [['Value', sar2(p.value)], ['Share', pctf(p.value / tot)]]))}"></div>`).join('')}</div>` : ''}
-          <div class="legend mt">${pos.map((p) => `<span><i style="background:${p.c}"></i>${p.label} · ${pctf(p.value / tot)}</span>`).join('')}</div>
-          <div class="table-wrap mt"><table class="tbl"><thead><tr><th>Item</th><th class="r">Amount</th><th class="r">Value (SAR)</th></tr></thead><tbody>
-            ${wl.items.map((i) => `<tr class="${i.amount ? '' : 'future'}"><td>${esc(i.label)}</td><td class="r num">${(+i.amount || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${esc(i.unit)}</td><td class="r num">${sar2(i.value)}</td></tr>`).join('')}
-            ${wl.owed.map((o) => `<tr><td>Owed to me: ${esc(o.name)} <span class="pill">not zakatable</span></td><td class="r num">${o.amount.toLocaleString('en-US')} ${esc(o.currency)}</td><td class="r num">${sar2(o.value)}</td></tr>`).join('')}
-          </tbody><tfoot><tr><td><b>Total I own</b></td><td></td><td class="r num"><b>${sar2(wl.total)}</b></td></tr><tr><td>Including money owed to me</td><td></td><td class="r num">${sar2(wl.totalWithOwed)}</td></tr></tfoot></table></div>
+      <div class="card span-4">
+        <div class="card-head"><h3>Zakat</h3><span class="pill ${z.reached ? 'good' : ''}">${ic(z.reached ? 'check' : 'info')}Nisab reached? ${z.reached ? 'Yes' : 'No'}</span></div>
+        <div class="big num">${sar2(z.amount)}<small>Zakat amount (2.5%)${z.due ? ` · due ${fdtY(z.due)}` : ''}</small></div>
+        ${z.due ? `<div class="hawl">${bar(z.progress, 'var(--accent)')}<div class="small muted"><span>${fdtY(z.start)}</span><span>${z.daysLeft} days remaining</span><span>${fdtY(z.due)}</span></div></div>` : ''}
+        <div class="klist">
+          ${kv('Silver nisab (grams)', `${num0(z.nisabGrams)} g`)}
+          ${kv('Nisab value (EGP)', `${num2(z.nisabEGP)} EGP`)}
+          ${kv('Nisab value (SAR)', `${num2(z.nisabSAR)} SAR`)}
+          ${kv('Hawl start (Gregorian)', fdtY(z.start))}
+          ${kv('Hawl start (Hijri)', esc(z.hijri || '—'))}
+          ${kv('Zakat due date (approx.)', fdtY(z.due))}
+          ${kv('Days remaining', z.daysLeft == null ? '—' : `${z.daysLeft} days`)}
+          ${kv('Set aside per month until due', `${num2(z.perMonth)} SAR`, 'strong')}
         </div>
-        <div class="stack">
-          <div class="card"><div class="card-head"><h3>Zakat</h3><span class="pill ${z.reached ? 'warn' : 'good'}">${ic(z.reached ? 'alert' : 'check')} ${z.reached ? 'Nisab reached: zakat applies' : 'Below nisab'}</span></div>
-            ${z.start ? `<div class="hawl"><div class="flex small"><span>Hawl start<br><b>${fdt(z.start, { day: 'numeric', month: 'short', year: 'numeric' })}</b>${z.hijri ? `<br><span class="muted">${esc(z.hijri)} AH</span>` : ''}</span><span class="spacer"></span><span style="text-align:right">Due (approx.)<br><b>${fdt(z.due, { day: 'numeric', month: 'short', year: 'numeric' })}</b><br><span class="muted">${z.daysLeft} days left</span></span></div>
-              <div class="meter mt" data-tt="${esc(ttRows('Hawl progress', [['Elapsed', pctf(z.progress)], ['Days left', String(z.daysLeft)]]))}"><i style="width:${z.progress * 100}%;background:var(--s6)"></i></div></div>` : ''}
-            <div class="list mt">
-              <div class="row"><span class="grow">Nisab (${z.nisabGrams} g silver)</span><span class="num">${sar2(z.nisabSAR)} <span class="muted">· ${egpShown(z.nisabEGP)}</span></span></div>
-              <div class="row"><span class="grow">Zakatable wealth</span><span class="num">${sar2(wl.total)}</span></div>
-              <div class="row"><span class="grow"><b>Zakat (2.5%)</b></span><b class="num">${sar2(z.amount)}</b></div>
-              <div class="row"><span class="grow">Set aside per month until due</span><b class="num">${sar2(z.perMonth)}</b></div>
-            </div></div>
-          <div class="card"><div class="card-head"><h3>Rates & prices</h3><span class="sub">from the Reference sheet</span></div>
-            <div class="list">
-              <div class="row"><span class="grow">SAR → EGP</span><b class="num">${r.sarEgp}</b></div>
-              <div class="row"><span class="grow">USD → SAR</span><b class="num">${r.usdSar}</b></div>
-              <div class="row"><span class="grow">Gold 18K · 21K · 24K (SAR/g)</span><b class="num">${r.gold18} · ${r.gold21} · ${r.gold24}</b></div>
-              <div class="row"><span class="grow">Silver 999 (SAR/g)</span><b class="num">${r.silver}</b></div>
-            </div>
-            ${r.ratesNote ? `<div class="small muted mt">${esc(r.ratesNote)}</div>` : ''}</div>
+      </div>
+      <div class="card span-4">
+        <div class="card-head"><h3>Savings plan vs actual</h3><span class="sub">SAR</span></div>
+        <div class="big num ${sign(pl.gap)}">${pl.gap >= 0 ? '+' : ''}${sar2(pl.gap)}<small>Gap (actual − plan to date)</small></div>
+        <div class="vs">${bar(pl.toDate ? pl.actual / Math.max(pl.actual, pl.toDate) : 0, 'var(--s1)', ttRows('SAR actual', [['', sar2(pl.actual)]]))}${bar(pl.toDate ? pl.toDate / Math.max(pl.actual, pl.toDate) : 0, 'var(--s2)', ttRows('SAR plan to date', [['', sar2(pl.toDate)]]))}
+          <div class="legend"><span><i style="background:var(--s1)"></i>Actual</span><span><i style="background:var(--s2)"></i>Plan to date</span></div></div>
+        <div class="klist">
+          ${kv('SAR Plan at plan end date', num2(pl.atEnd))}
+          ${kv('SAR Plan to date (current period)', num2(pl.toDate))}
+          ${kv('SAR Actual (account balances)', num2(pl.actual))}
+          ${kv('Gap (Actual − Plan to date)', num2(pl.gap), sign(pl.gap) + ' strong')}
+          ${kv('GOLD Actual (if sold)', num2(pl.gold))}
+          ${kv('SAR Actual + Gold', num2(pl.actualPlusGold), 'strong')}
         </div>
-      </div>`;
+      </div>
+    </div>`;
   }
 
-  /* ---------- Ventures (business money, EGP) ---------- */
-  function venturesView() {
-    const base = S.settings.baseCurrency;
-    const all = S.txns.map((t) => ({ ...t, v: toBase(t.amount, t.currency) }));
-    const sum = (arr) => arr.reduce((s, t) => s + t.v, 0);
-    const inc = sum(all.filter((t) => t.type === 'income'));
-    const exp = sum(all.filter((t) => t.type === 'expense'));
-    const inv = sum(all.filter((t) => t.type === 'investment'));
-    const ym = todayISO().slice(0, 7);
-    const monthOut = sum(all.filter((t) => t.type !== 'income' && t.date.startsWith(ym)));
-    const monthIn = sum(all.filter((t) => t.type === 'income' && t.date.startsWith(ym)));
-    const ventures = S.businesses.filter((b) => b.kind !== 'job');
-    const totalBudget = ventures.reduce((s, b) => s + (+b.budget || 0), 0);
-    const ventureSpend = ventures.reduce((s, b) => s + spentOn(b.id), 0);
-    const months = [];
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - i);
-      const key = isoOf(d).slice(0, 7);
-      const tx = all.filter((t) => t.date.startsWith(key));
-      months.push({ key, short: d.toLocaleDateString('en-GB', { month: 'short' }), label: d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }), inc: sum(tx.filter((t) => t.type === 'income')), out: sum(tx.filter((t) => t.type !== 'income')) });
-    }
-    const f = UI.fin;
-    let rows = all.slice().sort((a, b) => b.date.localeCompare(a.date));
-    if (f.biz) rows = rows.filter((t) => t.biz === f.biz);
-    if (f.type) rows = rows.filter((t) => t.type === f.type);
-    if (f.month) rows = rows.filter((t) => t.date.startsWith(f.month));
-    const monthsAvail = [...new Set(all.map((t) => t.date.slice(0, 7)))].sort().reverse();
-    const alloc = S.businesses.map((b) => ({ b, v: spentOn(b.id) })).filter((x) => x.v > 0);
-    const allocTotal = alloc.reduce((s, x) => s + x.v, 0);
-    return `
-      <div class="section-head"><h3>Venture money <span class="muted small">· in ${base}</span></h3><div class="tools"><button class="btn" data-act="export-csv">${ic('down')} CSV</button><button class="btn primary" data-act="add" data-type="txn">${ic('plus')} Transaction</button></div></div>
-      <div class="grid kpis">
-        ${kpi('Capital invested', money(inv, base, 1), 'investment / capex, all time')}
-        ${kpi('Operating expenses', money(exp, base, 1), 'all time, all ventures')}
-        ${kpi('Revenue', money(inc, base, 1), 'business income')}
-        ${kpi('Net cash position', money(inc - exp - inv, base, 1), 'revenue − expenses − investment', inc - exp - inv < 0 ? 'alert' : '')}
-        ${kpi('This month', money(monthIn - monthOut, base, 1), `${money(monthIn, base, 1)} in · ${money(monthOut, base, 1)} out`)}
-        ${kpi('Venture budget used', totalBudget ? Math.round((100 * ventureSpend) / totalBudget) + '%' : '—', `${money(ventureSpend, base, 1)} of ${money(totalBudget, base, 1)}`, totalBudget && ventureSpend > totalBudget ? 'alert' : '')}
+  /* ---------- Reference + Budget sheets ---------- */
+  function finReference() {
+    const f = S.fin;
+    const val = (x) => (x.kind === 'date' ? fdtY(x.value) : x.kind === 'pct' ? `${(x.value * 100).toFixed(1)}%` : x.kind === 'number' ? (+x.value).toLocaleString('en-US', { maximumFractionDigits: 2 }) : esc(x.value));
+    const secs = (f.reference || []).filter((s) => s.rows.length);
+    const refCards = secs.length ? secs.map((s) => `<div class="card">
+        <div class="card-head"><h3>${esc(s.title && !/^reference/i.test(s.title) ? s.title : 'Rates & settings')}</h3></div>
+        <div class="klist">${s.rows.map((x) => `<div class="krow two" ${x.note ? `data-tt="${esc(`<div class='tt-title'>${esc(x.label)}</div>${esc(x.note)}`)}"` : ''}><span>${esc(x.label)}${x.note ? ` <span class="note-dot">${ic('info')}</span>` : ''}</span><b class="num">${val(x)}</b></div>`).join('')}</div>
+      </div>`).join('') : `<div class="card"><div class="empty"><strong>Reference not available yet</strong>Paste the latest FinEngine.gs into Apps Script and deploy a new version.</div></div>`;
+    const totalBudget = f.categories.reduce((s, c) => s + c.budget, 0);
+    const byCat = f.categories.map((c, i) => ({ c, i, subs: f.subcats.filter((s) => s.category === c.name) }));
+    return `<div class="ref-grid">
+      ${refCards}
+      <div class="card">
+        <div class="card-head"><h3>Budget</h3><span class="sub">monthly, by category</span></div>
+        <div class="klist">${byCat.map(({ c, i, subs }) => `<div class="krow two"><span><span class="dot" style="background:${catColor(i)}"></span>${esc(c.name)}<div class="small muted">${subs.map((s) => esc(s.name)).join(' · ')}</div></span><b class="num">${num0(c.budget)}</b></div>`).join('')}
+          <div class="krow two sum strong"><span>Total</span><b class="num">${num0(totalBudget)}</b></div></div>
       </div>
-      <div class="grid two-col mt">
-        <div class="card"><div class="card-head"><h3>Monthly cash flow</h3><span class="sub">last 6 months · ${base}</span></div>${cashflowChart(months)}</div>
-        <div class="card"><div class="card-head"><h3>Where the money goes</h3><span class="sub">spend by business</span></div>
-          ${allocTotal ? `<div class="alloc-bar">${alloc.map((x) => `<div style="width:${(100 * x.v) / allocTotal}%;background:${bizColor(x.b)}" data-tt="${esc(`<div class='tt-title'>${esc(x.b.name)}</div>${money(x.v)} · ${Math.round((100 * x.v) / allocTotal)}%`)}"></div>`).join('')}</div>
-          <div class="list mt">${alloc.sort((a, b) => b.v - a.v).map((x) => `<div class="row"><span class="chip-biz"><i style="background:${bizColor(x.b)}"></i></span><span class="grow">${esc(x.b.name)}</span><span class="num">${money(x.v, base, 1)}</span><span class="num muted" style="width:42px;text-align:right">${Math.round((100 * x.v) / allocTotal)}%</span></div>`).join('')}</div>` : '<div class="empty">No venture spending recorded yet.</div>'}
-        </div>
+      <div class="card">
+        <div class="card-head"><h3>Planned budgets</h3><span class="sub">extra budget for a period</span></div>
+        ${f.planned.length ? `<div class="klist">${f.planned.map((p) => `<div class="krow two"><span>${esc(p.item)}<div class="small muted">${esc(p.category)} · ${fdtY(p.from)} → ${p.to ? fdtY(p.to) : 'open'}</div></span><b class="num">${num0(p.amount)}/mo</b></div>`).join('')}</div>` : '<div class="empty small">None in the Budget sheet.</div>'}
+        <div class="card-head mt"><h3>Sources</h3></div>
+        <div class="chips">${f.sources.map((s) => `<span class="pill">${esc(s)}</span>`).join('')}</div>
       </div>
-      <div class="card mt"><div class="card-head"><h3>Budget vs. actual</h3><span class="sub">edit budgets from each business header (✎)</span></div>
-        ${ventures.map((b) => {
-          const sp = spentOn(b.id), bud = +b.budget || 0, pct = bud ? sp / bud : 0;
-          const myCap = S.txns.filter((t) => t.biz === b.id && t.type === 'investment').reduce((s, t) => s + toBase(t.amount, t.currency), 0);
-          return `<div class="budget-row"><div class="bname"><span class="chip-biz"><i style="background:${bizColor(b)}"></i></span>${esc(b.name)}</div>
-            <div class="budget-track" data-tt="${esc(`<div class='tt-title'>${esc(b.name)}</div>Spent ${money(sp)}<br>Budget ${bud ? money(bud) : 'not set'}<br>Capital invested ${money(myCap)}`)}"><i class="${pct > 1 ? 'over' : ''}" style="width:${Math.min(100, pct * 100)}%;background:${pct > 1 ? 'var(--bad)' : bizColor(b)}"></i></div>
-            <div class="bvals num">${money(sp, base, 1)} / ${bud ? money(bud, base, 1) : '—'} ${pct > 1 ? '<span class="pill bad">Over</span>' : bud ? `<span class="muted">${Math.round(pct * 100)}%</span>` : ''}</div></div>`;
-        }).join('')}
-      </div>
-      <div class="card mt"><div class="section-head" style="margin-bottom:8px"><h3>Venture transactions</h3><div class="tools">
-          <select class="input" data-fin="biz"><option value="">All businesses</option>${S.businesses.map((b) => `<option value="${b.id}" ${f.biz === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
-          <select class="input" data-fin="type"><option value="">All types</option>${[['income', 'Income'], ['expense', 'Expense'], ['investment', 'Investment']].map(([v, l]) => `<option value="${v}" ${f.type === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-          <select class="input" data-fin="month"><option value="">All months</option>${monthsAvail.map((m) => `<option ${f.month === m ? 'selected' : ''}>${m}</option>`).join('')}</select>
-        </div></div>
-        <div class="table-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Business</th><th>Type</th><th>Category</th><th>Note</th><th class="r">Amount</th><th class="r">In ${base}</th><th></th></tr></thead><tbody>
-        ${rows.length ? rows.map((t) => `<tr><td class="num">${fmtDate(t.date)} <span class="muted">${t.date.slice(0, 4)}</span></td>
-          <td><span class="chip-biz"><i style="background:${bizColor(t.biz)}"></i>${esc(BIZ(t.biz)?.short || t.biz)}</span></td>
-          <td><span class="pill ${t.type === 'income' ? 'good' : t.type === 'investment' ? 'info' : ''}">${t.type}</span></td>
-          <td>${esc(t.category)}</td><td class="muted" dir="auto">${esc(t.note)}</td>
-          <td class="r num">${(+t.amount).toLocaleString('en-US')} ${esc(t.currency)}</td>
-          <td class="r num amount ${t.type === 'income' ? 'in' : 'out'}">${t.type === 'income' ? '+' : '−'}${money(t.v, '')}</td>
-          <td class="r" style="white-space:nowrap"><span class="row-actions"><button class="icon-btn" data-act="edit" data-type="txn" data-id="${t.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="txn" data-id="${t.id}" aria-label="Delete">${ic('trash')}</button></span></td></tr>`).join('') : '<tr><td colspan="8" class="muted">No venture transactions yet.</td></tr>'}
-        </tbody></table></div>
-      </div>`;
-  }
-
-  async function finRefresh() {
-    const d = await syncNow(true);
-    if (d && d.fin && !d.fin.error) toast(`Fin Tracking read from Drive: ${S.fin.tx.length} transactions`);
+    </div>`;
   }
 
   function exportFinCSV() {
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const head = ['date', 'type', 'source', 'to_source', 'category', 'subcategory', 'amount_sar', 'note'];
-    const lines = (UI.ftxRows || []).map((t) => [t.date, t.refund ? 'Refund' : t.type, t.source, t.to, t.category, t.sub, t.amount, t.note].map(q).join(','));
+    const lines = (UI.ftxRows || []).map((t) => [t.date, t.type, t.source, t.to, t.category, t.sub, t.amount, t.note].map(q).join(','));
     download(`fin-transactions-${todayISO()}.csv`, '﻿' + [head.join(','), ...lines].join('\n'), 'text/csv');
   }
 

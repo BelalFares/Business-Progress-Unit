@@ -1,13 +1,13 @@
 /* Finance engine for the "Fin Tracking" workbook.
    1) fromWorkbook(): maps the sheets (Transactions, Budget, Reference) into plain data.
    2) period / monthly / wealth: re-implement the workbook's formulas (Dashboard, Monthly, Wealth)
-      so the app shows the same numbers as Excel, for any budget month, live.
-   3) health() and insights(): the "investigate" layer the workbook doesn't have.
+      exactly, so the app shows the same numbers as the sheet, for any budget month.
+   Nothing is added on top: no scores, projections or interpretations the workbook doesn't have.
    Runs unchanged in the browser and in Google Apps Script (backend/FinEngine.gs is a copy of this file),
    so it avoids browser-only APIs and the ?. / ?? operators. */
 (function (root) {
   'use strict';
-  const VERSION = 3; // bump when the numbers change; the app warns if the backend copy is older
+  const VERSION = 4; // bump when the numbers change; the app warns if the backend copy is older
 
   /* ---------- date helpers (UTC, ISO strings) ---------- */
   const D = (iso) => new Date(iso + 'T00:00:00Z');
@@ -66,9 +66,6 @@
         sub: str(C.sub && ts.get(C.sub, r)), note: str(C.note && ts.get(C.note, r)), to: str(C.to && ts.get(C.to, r)),
       });
     }
-    // Income typed with a spending category is a refund: count it against that category, not as income.
-    // Same account balance either way; the category and the month's income are then right.
-    tx.forEach((t) => { if (t.type === 'Income' && t.category) { t.refund = true; t.type = 'Expense'; t.amount = -t.amount; } });
 
     /* Budget: four tables side by side, located by their header labels in row 1 */
     const bs = find(/^budget/i);
@@ -103,6 +100,17 @@
     const refRows = [];
     if (rs) for (let r = 1; r <= rs.maxRow; r++) { const label = str(rs.get('A', r)); if (label) refRows.push({ label, value: rs.get('B', r), note: str(rs.get('C', r)) }); }
     const pick = (re) => refRows.find((x) => re.test(x.label));
+    // the Reference sheet as it is: sections (rows with a label and no value) and their rows
+    const reference = [];
+    let sec = null;
+    refRows.forEach((x) => {
+      if (/^item$/i.test(x.label) && /^value$/i.test(str(x.value))) return; // table header
+      if (x.value == null || x.value === '') { sec = { title: x.label, rows: [] }; reference.push(sec); return; }
+      if (!sec) { sec = { title: '', rows: [] }; reference.push(sec); }
+      const isDate = typeof x.value === 'number' && /date|gregorian|starts/i.test(x.label);
+      const isPct = typeof x.value === 'number' && /%/.test(x.label);
+      sec.rows.push({ label: x.label, value: isDate ? toISO(x.value) : x.value, kind: isDate ? 'date' : isPct ? 'pct' : typeof x.value === 'number' ? 'number' : 'text', note: x.note });
+    });
     const val = (re, d = 0) => { const x = pick(re); const n = x ? num(x.value) : null; return n == null ? d : n; };
     const date = (re) => { const x = pick(re); return x ? toISO(x.value) : ''; };
     const owed = [];
@@ -128,7 +136,7 @@
       planNote: opt(pick(/plan\s*end\s*date/i), 'note', ''),
     };
     if (!ref.sarEgp) warnings.push('SAR → EGP rate not found in Reference.');
-    return { version: VERSION, tx, categories, subcats, sources, planned, ref, owed, warnings };
+    return { version: VERSION, tx, categories, subcats, sources, planned, ref, owed, reference, warnings };
   }
 
   /* ---------- periods (budget months, e.g. 27 Nov – 26 Dec) ---------- */
@@ -171,7 +179,7 @@
 
     const categories = fin.categories.map((c) => {
       const b = budgetFor(fin, p, c.name), s = sum(exp.filter((t) => t.category === c.name), (t) => t.amount);
-      return { name: c.name, base: c.budget, planned: b - c.budget, budget: b, spent: s, remaining: b - s, pct: b ? s / b : 0, status: statusOf(b, s), count: exp.filter((t) => t.category === c.name && !t.refund).length };
+      return { name: c.name, base: c.budget, planned: b - c.budget, budget: b, spent: s, remaining: b - s, pct: b ? s / b : 0, status: statusOf(b, s), count: exp.filter((t) => t.category === c.name).length };
     });
     const uncategorized = sum(exp.filter((t) => !t.category), (t) => t.amount);
 
@@ -184,29 +192,14 @@
       return { name: s, income: inc, spent: out, transfers: tin - tout, balance: balanceOf(s), share: income ? inc / income : 0 };
     });
 
-    const subs = fin.subcats.map((s) => ({ name: s.name, category: s.category, spent: sum(exp.filter((t) => t.sub === s.name), (t) => t.amount), count: exp.filter((t) => t.sub === s.name && !t.refund).length }))
+    const subs = fin.subcats.map((s) => ({ name: s.name, category: s.category, spent: sum(exp.filter((t) => t.sub === s.name), (t) => t.amount), count: exp.filter((t) => t.sub === s.name).length }))
       .map((s) => ({ ...s, share: spent ? s.spent / spent : 0 }));
 
-    // daily series + pace
-    const daily = [];
-    let cum = 0;
-    for (let i = 0; i < p.days; i++) {
-      const day = addDays(p.start, i);
-      const v = sum(exp.filter((t) => t.date === day), (t) => t.amount);
-      cum += v;
-      daily.push({ day, spent: v, cum, count: exp.filter((t) => t.date === day && !t.refund).length });
-    }
     const state = today < p.start ? 'future' : today >= p.end ? 'closed' : 'current';
-    const daysElapsed = state === 'future' ? 0 : state === 'closed' ? p.days : diffDays(p.start, today) + 1;
-    const elapsed = daysElapsed / p.days;
-    // fixed monthly costs (Bills) are not extrapolated, everything else is projected at the current daily rate
-    const fixedNames = categories.filter((c) => /bill|rent|housing|utilit/i.test(c.name)).map((c) => c.name);
-    const fixed = sum(exp.filter((t) => fixedNames.includes(t.category)), (t) => t.amount);
-    const projected = state === 'current' && elapsed > 0 ? fixed + (spent - fixed) / elapsed : spent;
     return {
-      ...p, state, daysElapsed, elapsed, daysLeft: p.days - daysElapsed,
+      ...p, state,
       income, budget, spent, net: income - spent, remaining: budget - spent, used: budget ? spent / budget : 0,
-      categories, uncategorized, sources, subs, daily, projected, fixedNames,
+      categories, uncategorized, sources, subs,
       balanceTotal: sum(sources, (s) => s.balance), tx: txP,
       transfersIn: sum(txP.filter((t) => t.type === 'Transfer'), (t) => t.amount),
     };
@@ -281,103 +274,24 @@
     };
   }
 
-  /* ---------- health score ---------- */
-  const clamp = (v, a = 0, b = 100) => Math.max(a, Math.min(b, v));
-  function health(per, mon, wl, fin) {
-    const factors = [];
-    // 1. budget pace: are you spending faster than the month is passing?
-    let pace = 100, paceTxt = 'No budget set';
-    if (per.budget > 0 && per.elapsed > 0) {
-      const ratio = per.projected / per.budget;
-      pace = clamp(100 - Math.max(0, ratio - 1) * 200);
-      paceTxt = `Projected ${Math.round(per.projected).toLocaleString('en-US')} vs budget ${Math.round(per.budget).toLocaleString('en-US')} (${Math.round(ratio * 100)}%)`;
-    }
-    factors.push({ key: 'pace', label: 'Spending pace', score: pace, weight: 30, detail: paceTxt });
-    // 2. savings this month vs the planned saving
-    const row = mon.rows.find((x) => x.start === per.start);
-    const target = row ? row.plannedSaving : 0;
-    const projSaving = per.income - per.projected;
-    const sav = target > 0 ? clamp((projSaving / target) * 100) : per.income > 0 ? clamp((projSaving / per.income) * 100) : 50;
-    factors.push({ key: 'save', label: 'Savings this month', score: sav, weight: 30, detail: target > 0 ? `Projected saving ${Math.round(projSaving).toLocaleString('en-US')} vs plan ${Math.round(target).toLocaleString('en-US')}` : 'No plan for this month' });
-    // 3. savings plan to date
-    const gap = wl.plan.gap, base = Math.max(1, Math.abs(wl.plan.toDate));
-    const plan = gap >= 0 ? 100 : clamp(100 + (gap / base) * 400);
-    factors.push({ key: 'plan', label: 'Savings plan to date', score: plan, weight: 25, detail: `${gap >= 0 ? 'Ahead' : 'Behind'} by ${Math.abs(Math.round(gap)).toLocaleString('en-US')} SAR` });
-    // 4. discipline: categories over / near their budget
-    const over = per.categories.filter((c) => c.status === 'over' && c.spent > 0).length, near = per.categories.filter((c) => c.status === 'near').length;
-    factors.push({ key: 'disc', label: 'Budget discipline', score: clamp(100 - over * 30 - near * 12), weight: 15, detail: `${over} over budget · ${near} near the limit` });
-    const score = Math.round(sum(factors, (f) => f.score * f.weight) / sum(factors, (f) => f.weight));
-    return { score, label: score >= 75 ? 'Healthy' : score >= 50 ? 'Watch' : 'At risk', level: score >= 75 ? 'good' : score >= 50 ? 'warn' : 'bad', factors };
-  }
+  const STATUS = { ok: 'On Track', near: 'Near Limit', over: 'Over Budget' }; // the Dashboard's own labels
 
-  /* ---------- investigate: rule-based findings ---------- */
-  function insights(fin, per, mon, wl, today, fmt) {
-    const out = [];
-    const add = (level, title, detail, ref) => out.push({ level, title, detail, ref });
-    const nd = (s) => new Date(s + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-
-    if (per.state === 'current' && per.budget > 0 && per.projected > per.budget * 1.02) {
-      add('bad', `On pace to spend ${fmt(per.projected)} this month`, `Budget is ${fmt(per.budget)}. ${Math.round(per.used * 100)}% is already used with ${Math.round(per.elapsed * 100)}% of the month gone (${per.daysLeft} days left). ${per.fixedNames.length ? per.fixedNames.join(', ') + ' counted as fixed, the rest projected at the current daily rate.' : ''}`);
-    }
-    per.categories.forEach((c) => {
-      if (c.status === 'over' && c.spent > 0) add('bad', `${c.name} is over budget`, c.budget ? `${fmt(c.spent)} spent of ${fmt(c.budget)} (${Math.round(c.pct * 100)}%).` : `${fmt(c.spent)} spent with no budget set for ${c.name}.`);
-      else if (c.status === 'near') add('warn', `${c.name} is near its limit`, `${Math.round(c.pct * 100)}% used (${fmt(c.remaining)} left) with ${per.daysLeft} days to go.`);
-      else if (per.state === 'current' && c.budget > 0 && c.pct > per.elapsed + 0.25) add('warn', `${c.name} is ahead of pace`, `${Math.round(c.pct * 100)}% used while only ${Math.round(per.elapsed * 100)}% of the month has passed.`);
-    });
-    if (per.uncategorized > 0) add('warn', 'Expenses without a category', `${fmt(per.uncategorized)} is not counted in any category budget.`);
-
-    fin.tx.filter((t) => t.type === 'Transfer' && !t.to).forEach((t) => {
-      add('warn', `Transfer with no destination: ${fmt(t.amount)} from ${t.source}`, `On ${nd(t.date)} (sheet row ${t.row}). It reduces ${t.source}'s balance but lands in no tracked account. Your account balances total ${fmt(per.balanceTotal)}, while the Wealth sheet counts SAR accounts as ${fmt(wl.sar)}. If this went to Egypt, add it to EGP cash in Reference, or set "To Source".`, t.row);
-    });
-    per.tx.filter((t) => t.refund).forEach((t) => {
-      add('info', `Refund of ${fmt(-t.amount)} counted against ${t.category}`, `${nd(t.date)}, ${t.sub || t.category} (row ${t.row}). It is typed as Income with a category, so the app lowers ${t.category} spending instead of adding it to income. ${t.source} balance is the same either way. The sheet's own Dashboard still counts it as income.`, t.row);
-    });
-    fin.tx.filter((t) => t.type === 'Expense' && t.to).forEach((t) => {
-      add('info', `Expense with a "To Source": ${fmt(t.amount)}`, `Row ${t.row} (${t.note || t.sub || t.category}) has To Source = ${t.to}. The formulas ignore it, so check the row is typed correctly.`, t.row);
-    });
-
-    const top = per.subs.filter((s) => s.spent > 0).sort((a, b) => b.spent - a.spent)[0];
-    if (top && per.spent > 0) add('info', `Biggest spend: ${top.name}`, `${fmt(top.spent)} across ${top.count} purchases (${Math.round(top.share * 100)}% of this month's spending).`);
-    const freq = per.subs.filter((s) => s.count >= 4).sort((a, b) => b.count - a.count)[0];
-    if (freq && freq !== top) add('info', `${freq.name}: ${freq.count} times this month`, `${fmt(freq.spent)} total, ${fmt(freq.spent / freq.count)} on average.`);
-
-    if (mon.rows.length) {
-      if (wl.plan.gap >= 0) add('good', `Ahead of the savings plan by ${fmt(wl.plan.gap)}`, `The plan expects ${fmt(wl.plan.toDate)} in SAR by now and you have ${fmt(wl.plan.actual)}. Target at plan end: ${fmt(wl.plan.atEnd)}.`);
-      else add('bad', `Behind the savings plan by ${fmt(-wl.plan.gap)}`, `The plan expects ${fmt(wl.plan.toDate)} in SAR by now and you have ${fmt(wl.plan.actual)}.`);
-    }
-    const row = mon.rows.find((x) => x.current);
-    if (row && per.state === 'current' && row.income < row.expected && per.elapsed > 0.2) add('warn', 'Salary not fully received yet', `Expected ${fmt(row.expected)}, received ${fmt(row.income)} this month.`);
-    if (wl.zakat.reached && wl.zakat.due) add('info', `Zakat ${fmt(wl.zakat.amount)} due around ${nd(wl.zakat.due)}`, `${wl.zakat.daysLeft} days left. Set aside ${fmt(wl.zakat.perMonth)} a month. Wealth ${fmt(wl.total)} is above the nisab of ${fmt(wl.zakat.nisabSAR)}.`);
-
-    const m = /(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(fin.ref.ratesNote || '');
-    if (m) {
-      const asOf = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-      const age = diffDays(asOf, today);
-      if (age > 14) add('warn', 'Exchange rates and gold prices are old', `Last updated ${nd(asOf)} (${age} days ago). Update them in the Reference sheet so wealth and zakat stay accurate.`);
-    }
-    fin.warnings.forEach((w) => add('warn', 'Workbook warning', w));
-    const order = { bad: 0, warn: 1, info: 2, good: 3 };
-    return out.sort((a, b) => order[a.level] - order[b.level]);
-  }
-
-  /** Compact summary of one budget month: what the backend returns as "stats". */
-  function stats(fin, today, fmt) {
-    const start = periodStartOf(fin, today);
-    const per = period(fin, start, today), mon = monthly(fin, today), wl = wealth(fin, today, mon), hl = health(per, mon, wl, fin);
+  /** The workbook's figures for the current budget month: what the backend returns as "stats". */
+  function stats(fin, today) {
+    const per = period(fin, periodStartOf(fin, today), today), mon = monthly(fin, today), wl = wealth(fin, today, mon);
     const r2 = (v) => (typeof v === 'number' ? round2(v) : v);
     return {
       asOf: today, engine: VERSION, transactions: fin.tx.length,
-      period: { start: per.start, last: per.last, state: per.state, days: per.days, daysElapsed: per.daysElapsed, daysLeft: per.daysLeft,
-        income: r2(per.income), budget: r2(per.budget), spent: r2(per.spent), net: r2(per.net), remaining: r2(per.remaining), used: r2(per.used), projected: r2(per.projected) },
-      categories: per.categories.map((c) => ({ name: c.name, budget: r2(c.budget), spent: r2(c.spent), remaining: r2(c.remaining), pct: r2(c.pct), status: c.status })),
-      accounts: per.sources.map((s) => ({ name: s.name, balance: r2(s.balance) })), balanceTotal: r2(per.balanceTotal),
-      savings: { opening: r2(mon.opening), planToDate: r2(mon.planToDate), planAtEnd: r2(mon.planAtEnd), actual: r2(wl.plan.actual), gap: r2(wl.plan.gap) },
-      wealth: { total: r2(wl.total), sar: r2(wl.sar), gold: r2(wl.gold), owed: r2(wl.owedTotal), totalWithOwed: r2(wl.totalWithOwed) },
-      zakat: { reached: wl.zakat.reached, nisabSAR: r2(wl.zakat.nisabSAR), amount: r2(wl.zakat.amount), due: wl.zakat.due, daysLeft: wl.zakat.daysLeft, perMonth: r2(wl.zakat.perMonth) },
-      health: { score: hl.score, label: hl.label, factors: hl.factors.map((f) => ({ label: f.label, score: Math.round(f.score), weight: f.weight, detail: f.detail })) },
-      insights: insights(fin, per, mon, wl, today, fmt || ((v) => round2(v).toLocaleString('en-US') + ' SAR')).map((i) => ({ level: i.level, title: i.title, detail: i.detail })),
+      dashboard: { periodStart: per.start, periodEnd: per.last, totalIncome: r2(per.income), totalBudget: r2(per.budget), totalSpent: r2(per.spent), netBalance: r2(per.net), budgetRemaining: r2(per.remaining), overallUsed: r2(per.used) },
+      categories: per.categories.map((c) => ({ category: c.name, monthlyBudget: r2(c.budget), spent: r2(c.spent), remaining: r2(c.remaining), used: r2(c.pct), status: STATUS[c.status] })),
+      sources: per.sources.map((s) => ({ source: s.name, totalIncome: r2(s.income), totalSpent: r2(s.spent), transfersNet: r2(s.transfers), currentBalance: r2(s.balance), shareOfIncome: r2(s.share) })),
+      subcategories: per.subs.filter((s) => s.spent).map((s) => ({ subcategory: s.name, category: s.category, spent: r2(s.spent), shareOfSpend: r2(s.share) })),
+      monthly: { openingBalance: r2(mon.opening), rows: mon.rows.map((x) => ({ periodStart: x.start, expectedSalary: x.expected, incomeReceived: r2(x.income), budget: r2(x.budget), spent: r2(x.spent), variance: r2(x.variance), saved: r2(x.saved), status: x.status, plannedSaving: r2(x.plannedSaving), planCumulative: r2(x.planCum), actualCumulative: r2(x.actualCum) })) },
+      wealth: { sarAccounts: r2(wl.sar), goldIfSold: r2(wl.gold), totalWealth: r2(wl.total), owedToMe: r2(wl.owedTotal), totalIncludingOwed: r2(wl.totalWithOwed) },
+      zakat: { nisabSAR: r2(wl.zakat.nisabSAR), nisabEGP: r2(wl.zakat.nisabEGP), nisabReached: wl.zakat.reached, hawlStart: wl.zakat.start, dueDate: wl.zakat.due, daysRemaining: wl.zakat.daysLeft, amount: r2(wl.zakat.amount), perMonth: r2(wl.zakat.perMonth) },
+      savingsPlan: { planAtEnd: r2(wl.plan.atEnd), planToDate: r2(wl.plan.toDate), actual: r2(wl.plan.actual), gap: r2(wl.plan.gap), goldIfSold: r2(wl.plan.gold), actualPlusGold: r2(wl.plan.actualPlusGold) },
     };
   }
 
-  root.FinEngine = { VERSION, stats, serialToISO, fromWorkbook, periodStartOf, periodOf, period, monthly, wealth, health, insights, edate, addDays, diffDays, round2 };
+  root.FinEngine = { VERSION, STATUS, stats, serialToISO, fromWorkbook, periodStartOf, periodOf, period, monthly, wealth, edate, addDays, diffDays, round2 };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

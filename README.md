@@ -14,12 +14,12 @@ Browser (GitHub Pages)  →  Apps Script connector  →  Google Drive
 
 ## Tabs
 - **Business tabs**: Overview, Milestones, Actions (Kanban with dependencies), Decisions, Daily log, Dependencies & risks, Team.
-- **Financial Manager**: Overview (health score, spending pace, Investigate findings), Transactions, Budget, Savings plan, Wealth & Zakat, Ventures.
+- **Financial Manager**: Dashboard (budget by category, spending per day, accounts, subcategories), Transactions, Savings plan, Wealth & Zakat, Reference.
 
 ## Financial Manager
 `docs/js/fin-engine.js` re-implements the Fin Tracking formulas (Dashboard, Monthly, Wealth) for any budget month (27th → 26th). The same file runs in the browser and in Apps Script (`FinEngine.gs`). Checked against the sheet's own results.
 
-The one deliberate difference from the sheet: an **Income** row that has a spending **Category** is treated as a refund. It lowers that category's spending instead of counting as income, and the account balance is the same either way.
+Rows are shown exactly as the sheet stores them, and every total is the sheet's own formula. The only additions are plain arithmetic on those rows: spending per day, the daily average, the highest day and the largest expense.
 
 Sheets and columns are found by their header names and labels, not fixed cells, so adding rows or moving tables keeps working.
 
@@ -35,7 +35,7 @@ Sheets and columns are found by their header names and labels, not fixed cells, 
 | `save` `{ rev, state }` | Saves business data, or returns `{ conflict, state, rev }` if another device saved first |
 | `signout` | Ends the session |
 
-`fin.stats` is the summary of the current budget month: income, spent, budget, projection, categories, account balances, savings plan, wealth, zakat, health score and findings.
+`fin.stats` mirrors the sheet for the current budget month: the Dashboard KPIs and tables (categories, sources, subcategories), the Monthly rows, Wealth, Zakat and the savings plan.
 
 ## Flow
 1. **Google sign-in** is always the first page. Until `docs/config.js` is filled in, it says the app is not connected yet.

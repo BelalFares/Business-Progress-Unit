@@ -188,10 +188,9 @@ function fin_(sinceRev) {
   const src = readFin_();
   if (sinceRev && sinceRev === src.rev) return { unchanged: true, rev: src.rev };
   const data = FinEngine.fromWorkbook(src.wb);
-  const fmt = function (v) { return (Math.abs(v) < 100 ? FinEngine.round2(v) : Math.round(v)).toLocaleString('en-US') + ' SAR'; };
   return {
     rev: src.rev, readAt: Date.now(), name: src.title, url: 'https://docs.google.com/spreadsheets/d/' + src.id + '/edit',
-    data: data, stats: FinEngine.stats(data, today_(), fmt),
+    data: data, stats: FinEngine.stats(data, today_()),
   };
 }
 
@@ -303,7 +302,7 @@ function setup() {
 
   const fin = finSafe_('');
   const msg = fin.error ? 'Setup done. Finance: ' + fin.error
-    : 'Setup done. Fin Tracking read OK: ' + fin.data.tx.length + ' transactions, health ' + fin.stats.health.score + ' (' + fin.stats.health.label + ').';
+    : 'Setup done. Fin Tracking read OK: ' + fin.data.tx.length + ' transactions, spent this period ' + fin.stats.dashboard.totalSpent + ' of ' + fin.stats.dashboard.totalBudget + ' SAR.';
   Logger.log(msg);
   return msg;
 }
