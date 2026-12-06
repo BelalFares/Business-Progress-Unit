@@ -47,6 +47,7 @@
     refresh: '<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/>',
     link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
     cloud: '<path d="M7 18a5 5 0 0 1-.7-9.95A6 6 0 0 1 17.7 9 4.5 4.5 0 0 1 17.5 18z"/>',
+    agent: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4.5M9.5 4.5h5M2 13v3M22 13v3M9.5 17h5"/><circle cx="9" cy="13" r="1.1"/><circle cx="15" cy="13" r="1.1"/>',
     logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4"/>',
     file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
   };
@@ -392,15 +393,25 @@
     $('#tooltip').classList.remove('show'); // the element under the pointer was just replaced
   }
 
+  /** a business's badge: its logo (an image kept in Drive data), an icon, or its initial */
+  const safeLogo = (u) => (typeof u === 'string' && /^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(u) ? u : '');
+  function bizMark(b) {
+    const logo = safeLogo(b.logo);
+    if (logo) return { cls: 'has-logo', html: `<img src="${logo}" alt="">` };
+    if (b.icon && ICON[b.icon]) return { cls: '', html: ic(b.icon) };
+    return { cls: '', html: esc(initials(b.short || b.name).slice(0, 1)) };
+  }
+
   function renderSidebar() {
-    const item = (id, color, chip, label, meta, frac, title) => `<button class="nav-item ${UI.tab === id ? 'active' : ''}" data-act="tab" data-id="${id}" title="${esc(title)}" style="--c:${color}">
-        <span class="chip">${chip}</span>
+    const item = (id, color, chip, label, meta, frac, title, chipCls = '') => `<button class="nav-item ${UI.tab === id ? 'active' : ''}" data-act="tab" data-id="${id}" title="${esc(title)}" style="--c:${color}">
+        <span class="chip ${chipCls}">${chip}</span>
         <span class="lbl"><span class="name">${esc(label)}</span>${frac == null ? '' : `<span class="nav-bar"><i style="width:${Math.round(clamp(frac, 0, 1) * 100)}%"></i></span>`}</span>
         ${meta}</button>`;
     const nav = S.businesses.map((b) => {
       const m = metrics(b.id), alert = m.overdue + m.msOver;
-      return item(b.id, bizColor(b), esc(initials(b.short || b.name).slice(0, 1)), b.short || b.name,
-        alert ? `<span class="badge-count" title="${alert} overdue">${alert}</span>` : `<span class="nav-meta num">${m.progress}%</span>`, m.progress / 100, b.name);
+      const mk = bizMark(b);
+      return item(b.id, bizColor(b), mk.html, b.short || b.name,
+        alert ? `<span class="badge-count" title="${alert} overdue">${alert}</span>` : `<span class="nav-meta num">${m.progress}%</span>`, m.progress / 100, b.name, mk.cls);
     }).join('');
     const fu = finUsed(), alerts = finAlerts();
     const me = CLOUD && Cloud.me;
@@ -501,7 +512,7 @@
       <section class="card hero">
         ${ring(m.progress)}
         <div style="min-width:0">
-          <h2>${esc(b.name)}</h2>
+          <h2 class="hero-title">${(() => { const mk = bizMark(b); return `<span class="hero-mark ${mk.cls}" style="--c:${bizColor(b)}">${mk.html}</span>`; })()}${esc(b.name)}</h2>
           <div class="tagline">${esc(b.tagline)}</div>
           <div class="hero-meta">
             <span class="pill ${hc}" title="Health score ${m.health}/100">${ic(hc === 'good' ? 'check' : 'alert')} ${hl} · ${m.health}</span>

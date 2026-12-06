@@ -9,3 +9,7 @@ backend/Seed.gs
 SETUP.md
 
 /Screenshot*.png
+
+# images other than the app logo stay private (business logos live in Drive data)
+docs/img/*
+!docs/img/logo.svg
