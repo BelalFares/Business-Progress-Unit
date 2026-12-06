@@ -194,7 +194,7 @@
     let el = $('#signin');
     if (!el) { el = document.createElement('div'); el.id = 'signin'; el.className = 'signin'; document.body.appendChild(el); }
     el.innerHTML = `<div class="card signin-card">
-        <div class="brand-mark">BF</div>
+        <div class="brand-mark logo"><img src="img/logo.svg?v=3" alt="BF"></div>
         <div><h1>Belal T. Fares</h1><div class="muted">Command center</div></div>
         <div id="gsi-btn" class="gsi-btn"></div>
         <p class="signin-error" role="alert">${esc(msg || '')}</p>
@@ -406,7 +406,7 @@
     const me = CLOUD && Cloud.me;
     const meName = me ? (me.name || me.email.split('@')[0]) : '';
     $('#sidebar').innerHTML = `
-      <div class="brand"><div class="brand-mark">BF</div><div class="brand-text"><h1>Belal T. Fares</h1><small>Command center</small></div></div>
+      <div class="brand"><div class="brand-mark logo"><img src="img/logo.svg?v=3" alt="BF"></div><div class="brand-text"><h1>Belal T. Fares</h1><small>Command center</small></div></div>
       <div class="nav-group">
         <div class="nav-label"><span>Businesses</span><em>${S.businesses.length}</em></div>${nav}
       </div>
@@ -416,7 +416,7 @@
           alerts ? `<span class="badge-count" title="${alerts} categories over budget">${alerts}</span>` : fu == null ? '' : `<span class="nav-meta num" title="Budget used this month">${Math.round(fu * 100)}%</span>`, fu, 'Financial Manager')}
       </div>
       <div class="sidebar-foot">
-        ${me ? `<div class="me" title="${esc(me.email)}"><span class="me-avatar">${esc((meName[0] || '?').toUpperCase())}</span><span class="me-text"><b>${esc(meName)}</b><small>${esc(me.email)}</small></span>
+        ${me ? `<div class="me" title="${esc(me.email)}"><span class="me-avatar logo"><img src="img/logo.svg?v=3" alt=""></span><span class="me-text"><b>${esc(meName)}</b><small>${esc(me.email)}</small></span>
           <button class="icon-btn" data-act="signout" title="Sign out" aria-label="Sign out">${ic('logout')}</button></div>` : ''}
         <div class="foot-tools">
           <button class="icon-btn" data-act="settings" title="Settings" aria-label="Settings">${ic('gear')}</button>

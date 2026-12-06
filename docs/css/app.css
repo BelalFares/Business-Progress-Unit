@@ -762,3 +762,10 @@ tr.txr.ty-refund { --tyc: var(--refund); }
 .donut-card .donut-wrap { flex: 1; }
 .donut-card .donut-wrap { align-items: center; }
 .donut-card .donut-legend { gap: 8px; }
+.me-avatar.logo img { width: 100%; height: 100%; display: block; }
+/* round logo: the container is the same circle as the badge */
+.brand-mark.logo, .me-avatar.logo { background: transparent; padding: 0; border-radius: 50%; overflow: visible; box-shadow: 0 2px 8px rgba(0,0,0,.28); }
+.brand-mark.logo { width: 38px; height: 38px; }
+.me-avatar.logo { width: 30px; height: 30px; }
+.signin-card .brand-mark.logo { width: 60px; height: 60px; }
+.brand-mark.logo img, .me-avatar.logo img { width: 100%; height: 100%; display: block; object-fit: contain; }
