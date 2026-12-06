@@ -1,0 +1,52 @@
+# Belal T. Fares · Command center
+
+One web app to run a full-time job and several ventures side by side, plus a personal finance dashboard.
+
+```
+Browser (GitHub Pages)  →  Apps Script connector  →  Google Drive
+                                                      ├─ Command Center Data (business data, access list)
+                                                      └─ Fin Tracking (finance, read-only)
+```
+
+- **Data lives only in Google Drive.** This repo holds code only: no plans, no finances, no emails.
+- **Only approved accounts can sign in.** Google sign-in is checked on the server against the **Access** tab; anyone else gets "not approved". Removing an email locks it out immediately, even mid-session.
+- **Finance is read-only.** The connector has only the `spreadsheets.readonly` permission for files other than its own sheet, so it cannot change Fin Tracking.
+
+## Tabs
+- **Business tabs**: Overview, Milestones, Actions (Kanban with dependencies), Decisions, Daily log, Dependencies & risks, Team.
+- **Financial Manager**: Overview (health score, spending pace, Investigate findings), Transactions, Budget, Savings plan, Wealth & Zakat, Ventures.
+
+## Financial Manager
+`docs/js/fin-engine.js` re-implements the Fin Tracking formulas (Dashboard, Monthly, Wealth) for any budget month (27th → 26th). The same file runs in the browser and in Apps Script (`FinEngine.gs`). Checked against the sheet's own results.
+
+The one deliberate difference from the sheet: an **Income** row that has a spending **Category** is treated as a refund. It lowers that category's spending instead of counting as income, and the account balance is the same either way.
+
+Sheets and columns are found by their header names and labels, not fixed cells, so adding rows or moving tables keeps working.
+
+## The connector API
+`POST <web app URL>` with a `text/plain` JSON body `{ action, session, ... }`. The reply is `{ ok, data }` or `{ ok: false, error, auth }`.
+
+| action | does |
+|---|---|
+| `signin` `{ idToken }` | Verifies the Google sign-in and the Access list, then returns `{ session, exp, me }` |
+| `bootstrap` | Returns `{ me, state, rev, fin, engine }` |
+| `sync` `{ rev, finRev }` | Returns business `state` only if it changed, and `fin` only if Fin Tracking changed (`{ unchanged: true }` otherwise) |
+| `fin` | Re-reads Fin Tracking: `{ data, stats, rev, readAt }` |
+| `save` `{ rev, state }` | Saves business data, or returns `{ conflict, state, rev }` if another device saved first |
+| `signout` | Ends the session |
+
+`fin.stats` is the summary of the current budget month: income, spent, budget, projection, categories, account balances, savings plan, wealth, zakat, health score and findings.
+
+## Local mode
+With `docs/config.js` empty, the app runs without the connector. Data stays in the browser, and finance comes from an `.xlsx` file you connect or drop on the page.
+
+## Files
+```
+docs/                 the web app (GitHub Pages publishes this folder)
+  config.js           connector URL + Google sign-in client ID (not secret)
+  index.html, css/, js/app.js, js/xlsx.js
+  js/fin-engine.js    finance engine, shared with Apps Script
+backend/              the connector: copies of the Apps Script files
+  Code.gs, appsscript.json   (+ FinEngine.gs = docs/js/fin-engine.js, Seed.gs kept private)
+```
+After editing the app, bump the `?v=` numbers in `docs/index.html` so browsers fetch the new files.

@@ -1,0 +1,11 @@
+# Personal data never goes to GitHub (the repo is public for free GitHub Pages).
+# Finance lives in the Fin Tracking Google Sheet; business data in the Command Center Data sheet.
+*.xlsx
+*.xls
+*.csv
+
+# private: starter business plans (pasted into Apps Script) and the setup guide
+backend/Seed.gs
+SETUP.md
+
+/Screenshot*.png
