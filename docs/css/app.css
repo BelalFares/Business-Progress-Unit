@@ -553,3 +553,7 @@ a.pill.link { text-decoration: none; color: inherit; }
 a.pill.link:hover { border-color: var(--border-strong); color: var(--text-primary); }
 @media (max-width: 1320px) { .sync .lbl { display: none; } .sync { padding: 0 6px; } }
 @media (max-width: 720px) { .sync:not(.bad) { display: none; } }
+.signin-pending { display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; }
+.signin-pending svg { width: 18px; height: 18px; flex: none; color: var(--text-muted); margin-top: 1px; }
+.signin-pending b { display: block; margin-bottom: 2px; }
+.signin-pending span { color: var(--text-secondary); }

@@ -1,8 +1,7 @@
 /* Belal T. Fares: business command center, a single-page monitoring app (no dependencies).
-   Cloud mode (config.js filled in): Google sign-in, business data saved to the "Command Center Data"
-   sheet and finance read from the Fin Tracking sheet, both through the Apps Script connector.
-   Local mode (config.js empty): data stays in this browser; finance comes from an .xlsx file.
-   Either way localStorage keeps a copy so the app opens instantly. Export/Import gives a JSON backup. */
+   Google sign-in first; business data is saved to the "Command Center Data" sheet and finance is read
+   directly from the Fin Tracking sheet (read-only), both through the Apps Script connector.
+   Nothing is ever uploaded. localStorage keeps a copy so the app opens instantly; it is wiped on sign-out. */
 (function () {
   'use strict';
 
@@ -199,6 +198,10 @@
         <p class="signin-error" role="alert">${esc(msg || '')}</p>
         <div class="small muted signin-note">${ic('lock')} Approved Google accounts only. Your data stays in your Google Drive.</div>
       </div>`;
+    if (!CLOUD) {
+      $('#gsi-btn').innerHTML = `<div class="signin-pending">${ic('cloud')}<div><b>Not connected to Google Drive yet</b><span>Sign-in opens here once the connector setup is finished.</span></div></div>`;
+      return;
+    }
     loadGsi(() => {
       google.accounts.id.initialize({ client_id: CFG.GOOGLE_CLIENT_ID, auto_select: true, cancel_on_tap_outside: false, callback: (r) => signIn(r.credential) });
       google.accounts.id.renderButton($('#gsi-btn'), { theme: 'outline', size: 'large', shape: 'pill', text: 'signin_with', width: 260 });
@@ -833,17 +836,15 @@
     const hero = `<section class="card hero fin-hero">
         ${M ? ring(M.hl.score, 60, 6, 'health', '', `var(--${M.hl.level})`) : `<div class="hero-icon">${ic('wallet')}</div>`}
         <div style="min-width:0"><h2>Financial Manager</h2>
-          <div class="tagline">${M ? `Personal finances from your ${CLOUD ? 'Fin Tracking sheet (read-only)' : 'workbook'}. Overall: <b>${M.hl.label}</b>` : CLOUD ? 'Your Fin Tracking sheet in Google Drive, read-only.' : 'Connect your Fin Tracking workbook to see your financial health.'}</div>
+          <div class="tagline">${M ? `Personal finances from your Fin Tracking sheet (read-only). Overall: <b>${M.hl.label}</b>` : 'Your Fin Tracking sheet in Google Drive, read-only.'}</div>
           <div class="hero-meta">
             ${src && src.kind === 'drive' ? `<a class="pill link" href="${esc(src.url)}" target="_blank" rel="noopener" title="Open the Fin Tracking sheet · last read ${esc(new Date(src.importedAt).toLocaleString('en-GB'))}">${ic('file')} ${esc(src.name)} · read ${relTime(src.importedAt)}</a>` : ''}
             ${src && src.kind !== 'drive' ? `<span class="pill" title="Last read ${esc(new Date(src.importedAt).toLocaleString('en-GB'))} · file saved ${esc(new Date(src.modified).toLocaleString('en-GB'))}">${ic('file')} ${esc(src.name)} · synced ${relTime(src.importedAt)}</span>` : ''}
-            ${UI.finNeedsAccess ? `<span class="pill warn">${ic('alert')} Click Refresh to allow reading the file</span>` : ''}
             ${M ? `<span class="pill">${S.fin.tx.length} transactions</span><span class="pill">1 SAR = ${S.fin.ref.sarEgp} EGP</span>` : ''}
           </div></div>
         <div class="hero-actions">
           ${showPeriod ? periodSwitch(M.per) : ''}
-          ${S.fin ? `<button class="btn" data-act="fin-refresh" title="Re-read ${CLOUD ? 'the sheet from Drive' : 'the workbook'}">${ic('refresh')} Refresh</button>` : ''}
-          ${CLOUD ? '' : `<button class="btn ${S.fin ? 'ghost' : 'primary'}" data-act="fin-link" title="${S.fin ? 'Choose a different workbook file' : 'Choose your workbook'}">${ic('link')} ${S.fin ? 'Change file' : 'Connect workbook'}</button>`}
+          ${S.fin ? `<button class="btn" data-act="fin-refresh" title="Re-read the sheet from Drive">${ic('refresh')} Refresh</button>` : ''}
         </div>
       </section>
       <nav class="subtabs">${FIN_SUBS.map(([k, l]) => `<button class="subtab ${sub === k ? 'active' : ''}" data-act="fin-sub" data-id="${k}">${l}${counts[k] ? `<span class="c">${counts[k]}</span>` : ''}</button>`).join('')}</nav>`;
@@ -867,19 +868,12 @@
   }
 
   function finConnect() {
-    if (CLOUD) return Cloud.finError ? `<div class="card connect">
+    return Cloud.finError ? `<div class="card connect">
       <div class="hero-icon" style="background:var(--warn)">${ic('alert')}</div>
       <h3>Fin Tracking isn't connected yet</h3>
       <p class="muted">${esc(Cloud.finError)}</p>
       <button class="btn primary" data-act="fin-refresh">${ic('refresh')} Try again</button>
     </div>` : `<div class="card connect"><div class="hero-icon">${ic('cloud')}</div><h3>Reading Fin Tracking from Drive…</h3></div>`;
-    return `<div class="card connect">
-      <div class="hero-icon">${ic('file')}</div>
-      <h3>Connect your Fin Tracking workbook</h3>
-      <p class="muted">Choose <b>Fin Tracking.xlsx</b>. It is read in this browser only and never uploaded anywhere.${'showOpenFilePicker' in window ? ' The app remembers the file, so <b>Refresh</b> picks up your latest saves.' : ''}</p>
-      <button class="btn primary" data-act="fin-link">${ic('link')} Choose workbook</button>
-      <div class="small muted">or drop the .xlsx file anywhere on this page</div>
-    </div>`;
   }
 
   /* ---------- Overview ---------- */
@@ -1050,7 +1044,7 @@
           ${total('Expense') || !total('Refund') ? `<span class="pill">−${sar2(total('Expense'))} spent</span>` : ''}
           ${total('Refund') ? `<span class="pill good">+${sar2(total('Refund'))} refunded</span>` : ''}
           ${total('Transfer') ? `<span class="pill info">${sar2(total('Transfer'))} transferred</span>` : ''}
-          <span class="spacer"></span><span class="muted">${CLOUD ? 'Add or edit transactions in the Fin Tracking sheet: the app picks them up within a minute, or press Refresh.' : 'Add or edit transactions in the workbook, then press Refresh.'}</span>
+          <span class="spacer"></span><span class="muted">Add or edit transactions in the Fin Tracking sheet: the app picks them up within a minute, or press Refresh.</span>
         </div>
         <div class="table-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Type</th><th>Account</th><th>Category</th><th>Note</th><th class="r">Amount</th></tr></thead><tbody>
         ${rows.length ? rows.map((t) => {
@@ -1259,61 +1253,9 @@
       </div>`;
   }
 
-  /* ---------- workbook linking (File System Access API + IndexedDB, with a file-input fallback) ---------- */
-  const IDB = {
-    db() { return this._p || (this._p = new Promise((res, rej) => { const r = indexedDB.open('bpu', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); })); },
-    async get(k) { const db = await this.db(); return new Promise((res, rej) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); },
-    async set(k, v) { const db = await this.db(); return new Promise((res, rej) => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); }); },
-  };
-  const canPick = () => 'showOpenFilePicker' in window;
-
-  async function finLink() {
-    if (!canPick()) { $('#xlsx-file').click(); return; }
-    try {
-      const [h] = await window.showOpenFilePicker({ multiple: false, types: [{ description: 'Excel workbook', accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] } }] });
-      try { await IDB.set('finHandle', h); } catch (e) { console.warn('Could not remember the file', e); }
-      UI.finNeedsAccess = false;
-      await finImport(await h.getFile());
-    } catch (e) { if (e.name !== 'AbortError') toast('Could not open the file: ' + e.message, true); }
-  }
-
-  async function finRefresh(interactive) {
-    if (CLOUD) {
-      if (!interactive) return;
-      const d = await syncNow(true);
-      if (d && d.fin && !d.fin.error) toast(`Fin Tracking read from Drive: ${S.fin.tx.length} transactions`);
-      return;
-    }
-    let h = null;
-    try { h = await IDB.get('finHandle'); } catch (e) { /* IndexedDB unavailable */ }
-    if (!h) { if (interactive) finLink(); return; }
-    try {
-      let perm = await h.queryPermission({ mode: 'read' });
-      if (perm !== 'granted' && interactive) perm = await h.requestPermission({ mode: 'read' });
-      if (perm !== 'granted') { if (!UI.finNeedsAccess) { UI.finNeedsAccess = true; if (UI.tab === 'finance') renderContent(); } return; }
-      UI.finNeedsAccess = false;
-      const f = await h.getFile();
-      if (!interactive && S.fin?.source && S.fin.source.modified === f.lastModified) return; // unchanged since last read
-      await finImport(f, !interactive);
-    } catch (e) {
-      if (interactive) toast('Could not read the workbook: ' + e.message + '. Choose it again.', true);
-    }
-  }
-
-  async function finImport(file, quiet) {
-    try {
-      const wb = await window.XLSXLite.read(await file.arrayBuffer());
-      const fin = FE.fromWorkbook(wb);
-      fin.source = { name: file.name, modified: file.lastModified, importedAt: Date.now() };
-      const first = !S.fin;
-      S.fin = fin;
-      if (fin.ref.sarEgp) { S.settings.fx.SAR = fin.ref.sarEgp; S.settings.fx.USD = +(fin.ref.sarEgp * fin.ref.usdSar).toFixed(2); }
-      commit('', `Workbook ${first ? 'connected' : 'synced'}: ${file.name} (${fin.tx.length} transactions)`);
-      toast(`${quiet ? 'Workbook changed, updated' : first ? 'Connected' : 'Synced'}: ${fin.tx.length} transactions${fin.warnings.length ? ` · ${fin.warnings.length} warning(s)` : ''}`);
-    } catch (e) {
-      console.error(e);
-      toast('Could not read the workbook: ' + e.message, true);
-    }
+  async function finRefresh() {
+    const d = await syncNow(true);
+    if (d && d.fin && !d.fin.error) toast(`Fin Tracking read from Drive: ${S.fin.tx.length} transactions`);
   }
 
   function exportFinCSV() {
@@ -1461,8 +1403,7 @@
         UI.finPeriod = next && (next < rg.min || next > rg.max) ? cur : next;
         renderContent(); break;
       }
-      case 'fin-link': finLink(); break;
-      case 'fin-refresh': finRefresh(true); break;
+      case 'fin-refresh': finRefresh(); break;
       case 'subs-all': UI.subsAll = !UI.subsAll; renderContent(); break;
       case 'ftx-csv': exportFinCSV(); break;
       case 'reset': {
@@ -1472,7 +1413,7 @@
           save(); closeModal(); render();
           toast(st ? 'All data reset to starter plans' : 'All data cleared', false, () => { S = JSON.parse(snap); save(); render(); });
         };
-        if (CLOUD) api('seed').then((d) => apply(d.state)).catch((err) => toast(err.message, true)); else apply(null);
+        api('seed').then((d) => apply(d.state)).catch((err) => toast(err.message, true));
         break;
       }
       case 'signout': signOut(); break;
@@ -1484,12 +1425,11 @@
     if (t.dataset.filter) { UI.filter[t.dataset.filter] = t.value; renderContent(); }
     if (t.dataset.fin) { UI.fin[t.dataset.fin] = t.value; renderContent(); }
     if (t.dataset.ftx && t.dataset.ftx !== 'q') { UI.ftx[t.dataset.ftx] = t.value; if (t.dataset.ftx === 'category') UI.ftx.sub = ''; renderContent(); }
-    if (t.id === 'xlsx-file' && t.files[0]) { finImport(t.files[0]); t.value = ''; }
     if (t.id === 'timer-biz') { S.timer.biz = t.value; save(); }
     if (t.id === 'import-file' && t.files[0]) {
       const r = new FileReader();
       r.onload = () => {
-        try { const data = JSON.parse(r.result); if (!data.businesses) throw new Error('Not a BPU backup'); const snap = JSON.stringify(S), fin = S.fin; S = migrate(data); if (CLOUD) S.fin = fin; save(); render(); toast('Backup imported', false, () => { S = JSON.parse(snap); save(); render(); }); }
+        try { const data = JSON.parse(r.result); if (!data.businesses) throw new Error('Not a BPU backup'); const snap = JSON.stringify(S), fin = S.fin; S = migrate(data); S.fin = fin; save(); render(); toast('Backup imported', false, () => { S = JSON.parse(snap); save(); render(); }); }
         catch (err) { toast('Import failed: ' + err.message, true); }
         t.value = '';
       };
@@ -1522,25 +1462,12 @@
     const n = $('[data-ftx="q"]'); if (n) { n.focus(); n.setSelectionRange(pos, pos); }
   });
 
-  // drop an .xlsx anywhere to import it
-  const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
-  document.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
-  document.addEventListener('drop', (e) => {
-    if (!hasFiles(e)) return;
-    e.preventDefault();
-    if (CLOUD) { toast('Finance comes from your Fin Tracking sheet in Drive, so there is nothing to drop here.'); return; }
-    const f = Array.from(e.dataTransfer.files).find((x) => /\.xlsx$/i.test(x.name));
-    if (!f) { toast('Drop an .xlsx workbook', true); return; }
-    UI.tab = 'finance'; localStorage.setItem(KEY + '.tab', 'finance');
-    finImport(f);
-  });
-
   let resizeT, lastW = innerWidth;
   window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => { if (Math.abs(innerWidth - lastW) > 30) { lastW = innerWidth; renderContent(); } }, 150); });
 
-  // keep data fresh. Cloud: poll the connector (on focus, and every minute while visible). Local: re-read the linked .xlsx if it changed.
-  window.addEventListener('focus', () => { if (!CLOUD) finRefresh(false); else if (Date.now() - Cloud.lastSync > 15000) syncNow(); });
-  setInterval(() => { if (document.visibilityState !== 'visible') return; if (CLOUD) syncNow(); else finRefresh(false); }, CLOUD ? 60000 : 30000);
+  // keep data fresh: poll the connector on focus and every minute while visible
+  window.addEventListener('focus', () => { if (Date.now() - Cloud.lastSync > 15000) syncNow(); });
+  setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, 60000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && Cloud.dirty) push(); });
 
   document.addEventListener('keydown', (e) => {
@@ -1608,7 +1535,7 @@
     download(`bpu-transactions-${todayISO()}.csv`, '﻿' + [head.join(','), ...lines].join('\n'), 'text/csv');
   }
 
-  if (!CLOUD) { render(); finRefresh(false); }
+  if (!CLOUD) showSignIn('');
   else if (Cloud.session) { render(); bootstrap(); }
   else showSignIn();
 })();

@@ -37,14 +37,17 @@ Sheets and columns are found by their header names and labels, not fixed cells, 
 
 `fin.stats` is the summary of the current budget month: income, spent, budget, projection, categories, account balances, savings plan, wealth, zakat, health score and findings.
 
-## Local mode
-With `docs/config.js` empty, the app runs without the connector. Data stays in the browser, and finance comes from an `.xlsx` file you connect or drop on the page.
+## Flow
+1. **Google sign-in** is always the first page. Until `docs/config.js` is filled in, it says the app is not connected yet.
+2. Then the 6 tabs open: 5 business tabs plus Financial Manager. Each has a folder in Drive/Command center.
+3. **Financial Manager** reads the Fin Tracking sheet directly from Drive. There is never an upload.
+   The other tabs store their data in Command Center Data, and get linked to their folders' documents as those come in.
 
 ## Files
 ```
 docs/                 the web app (GitHub Pages publishes this folder)
   config.js           connector URL + Google sign-in client ID (not secret)
-  index.html, css/, js/app.js, js/xlsx.js
+  index.html, css/, js/app.js
   js/fin-engine.js    finance engine, shared with Apps Script
 backend/              the connector: copies of the Apps Script files
   Code.gs, appsscript.json   (+ FinEngine.gs = docs/js/fin-engine.js, Seed.gs kept private)
