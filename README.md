@@ -19,7 +19,7 @@ Browser (GitHub Pages)  →  Apps Script connector  →  Google Drive
 ## Financial Manager
 `docs/js/fin-engine.js` re-implements the Fin Tracking formulas (Dashboard, Monthly, Wealth) for any budget month (27th → 26th). The same file runs in the browser and in Apps Script (`FinEngine.gs`). Checked against the sheet's own results.
 
-Rows are shown exactly as the sheet stores them, and every total is the sheet's own formula. The only additions are plain arithmetic on those rows: spending per day, the daily average, the highest day and the largest expense.
+Rows are shown exactly as the sheet stores them, and every total is the sheet's own formula. Like the sheet, a **Refund** row is subtracted from spending (category, subcategory, account and month) and never counted as income. The only additions are plain arithmetic on those rows: spending per day, the daily average, the highest day and the largest expense.
 
 Sheets and columns are found by their header names and labels, not fixed cells, so adding rows or moving tables keeps working.
 

@@ -393,28 +393,44 @@
   }
 
   function renderSidebar() {
+    const item = (id, color, chip, label, meta, frac, title) => `<button class="nav-item ${UI.tab === id ? 'active' : ''}" data-act="tab" data-id="${id}" title="${esc(title)}" style="--c:${color}">
+        <span class="chip">${chip}</span>
+        <span class="lbl"><span class="name">${esc(label)}</span>${frac == null ? '' : `<span class="nav-bar"><i style="width:${Math.round(clamp(frac, 0, 1) * 100)}%"></i></span>`}</span>
+        ${meta}</button>`;
     const nav = S.businesses.map((b) => {
-      const m = metrics(b.id);
-      const alert = m.overdue + m.msOver;
-      return `<button class="nav-item ${UI.tab === b.id ? 'active' : ''}" data-act="tab" data-id="${b.id}" title="${esc(b.name)}">
-        <span class="chip" style="background:${bizColor(b)}">${esc(initials(b.short || b.name).slice(0, 1))}</span>
-        <span class="lbl">${esc(b.short || b.name)}</span>
-        ${alert ? `<span class="badge-count" title="${alert} overdue">${alert}</span>` : `<span class="nav-meta num">${m.progress}%</span>`}
-      </button>`;
+      const m = metrics(b.id), alert = m.overdue + m.msOver;
+      return item(b.id, bizColor(b), esc(initials(b.short || b.name).slice(0, 1)), b.short || b.name,
+        alert ? `<span class="badge-count" title="${alert} overdue">${alert}</span>` : `<span class="nav-meta num">${m.progress}%</span>`, m.progress / 100, b.name);
     }).join('');
+    const fu = finUsed(), alerts = finAlerts();
+    const me = CLOUD && Cloud.me;
+    const meName = me ? (me.name || me.email.split('@')[0]) : '';
     $('#sidebar').innerHTML = `
       <div class="brand"><div class="brand-mark">BF</div><div class="brand-text"><h1>Belal T. Fares</h1><small>Command center</small></div></div>
-      <div class="nav-label">Businesses</div>${nav}
-      <div class="nav-label">Money</div>
-      <button class="nav-item ${UI.tab === 'finance' ? 'active' : ''}" data-act="tab" data-id="finance" title="Financial Manager">
-        <span class="chip" style="background:var(--s6)">${ic('wallet')}</span><span class="lbl">Financial Manager</span>${finAlerts() ? `<span class="badge-count" title="${finAlerts()} categories over budget">${finAlerts()}</span>` : ''}</button>
+      <div class="nav-group">
+        <div class="nav-label"><span>Businesses</span><em>${S.businesses.length}</em></div>${nav}
+      </div>
+      <div class="nav-group">
+        <div class="nav-label"><span>Money</span></div>
+        ${item('finance', 'var(--s6)', ic('wallet'), 'Financial Manager',
+          alerts ? `<span class="badge-count" title="${alerts} categories over budget">${alerts}</span>` : fu == null ? '' : `<span class="nav-meta num" title="Budget used this month">${Math.round(fu * 100)}%</span>`, fu, 'Financial Manager')}
+      </div>
       <div class="sidebar-foot">
-        <button class="nav-item" data-act="settings" title="Settings"><span class="chip plain">${ic('gear')}</span><span class="lbl">Settings</span></button>
-        <button class="nav-item" data-act="export" title="Export backup"><span class="chip plain">${ic('down')}</span><span class="lbl">Export backup</span></button>
-        <button class="nav-item" data-act="import" title="Import backup"><span class="chip plain">${ic('up')}</span><span class="lbl">Import backup</span></button>
-        ${CLOUD && Cloud.me ? `<button class="nav-item" data-act="signout" title="Sign out (${esc(Cloud.me.email)})"><span class="chip plain">${ic('logout')}</span><span class="lbl">Sign out</span></button>` : ''}
-        <button class="nav-item collapse-btn" data-act="collapse" title="${UI.collapsed ? 'Expand' : 'Collapse'} sidebar"><span class="chip plain">${ic('chevron')}</span><span class="lbl">Collapse</span></button>
+        ${me ? `<div class="me" title="${esc(me.email)}"><span class="avatar">${esc((meName[0] || '?').toUpperCase())}</span><span class="me-text"><b>${esc(meName)}</b><small>${esc(me.email)}</small></span>
+          <button class="icon-btn" data-act="signout" title="Sign out" aria-label="Sign out">${ic('logout')}</button></div>` : ''}
+        <div class="foot-tools">
+          <button class="icon-btn" data-act="settings" title="Settings" aria-label="Settings">${ic('gear')}</button>
+          <button class="icon-btn" data-act="export" title="Export backup" aria-label="Export backup">${ic('down')}</button>
+          <button class="icon-btn" data-act="import" title="Import backup" aria-label="Import backup">${ic('up')}</button>
+          <button class="icon-btn collapse-btn" data-act="collapse" title="${UI.collapsed ? 'Expand' : 'Collapse'} sidebar" aria-label="${UI.collapsed ? 'Expand' : 'Collapse'} sidebar">${ic('chevron')}</button>
+        </div>
       </div>`;
+  }
+
+  /** Overall % Used of the current budget month (Dashboard!G4), for the sidebar */
+  function finUsed() {
+    if (!S.fin) return null;
+    try { const t = todayISO(); return window.FinEngine.period(S.fin, window.FinEngine.periodStartOf(S.fin, t), t).used; } catch (e) { return null; }
   }
 
   function finAlerts() {
@@ -859,7 +875,9 @@
     const days = [];
     for (let i = 0; i < per.days; i++) {
       const day = FE.addDays(per.start, i), list = exp.filter((x) => x.date === day);
-      days.push({ day, spent: list.reduce((s, x) => s + x.amount, 0), count: list.length, past: i < elapsed });
+      const refunds = per.tx.filter((x) => x.type === 'Refund' && x.date === day).reduce((s, x) => s + x.amount, 0);
+      // spent that day the way the sheet nets it: Expense − Refund
+      days.push({ day, spent: list.reduce((s, x) => s + x.amount, 0) - refunds, refunds, count: list.length, past: i < elapsed });
     }
     const top = days.slice().sort((a, b) => b.spent - a.spent)[0];
     const big = exp.slice().sort((a, b) => b.amount - a.amount)[0];
@@ -919,10 +937,10 @@
       <div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Spending per day this budget month">
       ${[0, max / 2, max].map((v) => `<line class="gridline" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-text" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v >= 1000 ? (v / 1000).toFixed(v % 1000 ? 1 : 0) + 'K' : Math.round(v)}</text>`).join('')}
       ${F.days.map((d, i) => {
-        const h = d.spent ? Math.max(2, y(0) - y(d.spent)) : 0, x = L + i * bw + bw * 0.18, w = Math.max(2, bw * 0.64);
+        const h = d.spent > 0 ? Math.max(2, y(0) - y(d.spent)) : 0, x = L + i * bw + bw * 0.18, w = Math.max(2, bw * 0.64);
         return `${h ? `<path d="M${x},${y(0)}v${-(h - 4)}q0,-4 4,-4h${w - 8}q4,0 4,4v${h - 4}z" fill="var(--accent)"/>` : ''}
           ${i % step === 0 || i === n - 1 ? `<text class="axis-text" x="${x + w / 2}" y="${H - 5}" text-anchor="middle">${fdt(d.day)}</text>` : ''}
-          <rect x="${L + i * bw}" y="${T}" width="${bw}" height="${H - T - B}" fill="transparent" data-tt="${esc(ttRows(fdt(d.day, { weekday: 'short', day: 'numeric', month: 'short' }), [['Spent', sar2(d.spent)], ['Expenses', String(d.count)]]))}"/>`;
+          <rect x="${L + i * bw}" y="${T}" width="${bw}" height="${H - T - B}" fill="transparent" data-tt="${esc(ttRows(fdt(d.day, { weekday: 'short', day: 'numeric', month: 'short' }), [['Spent', sar2(d.spent)], ['Expenses', String(d.count)], ...(d.refunds ? [['Refunds', '−' + sar2(d.refunds)]] : [])]))}"/>`;
       }).join('')}
       <line x1="${L}" x2="${W - R}" y1="${y(even)}" y2="${y(even)}" stroke="var(--text-muted)" stroke-dasharray="4 4"/>
       ${F.elapsed ? `<line x1="${L}" x2="${L + F.elapsed * bw}" y1="${y(F.avg)}" y2="${y(F.avg)}" stroke="var(--s2)" stroke-width="1.5" stroke-dasharray="2 3"/>` : ''}
@@ -994,7 +1012,7 @@
         <div class="tx-tools">
           <input class="input" data-ftx="q" type="search" placeholder="Search notes, amounts…" value="${esc(f.q)}">
           <select class="input" data-ftx="scope" aria-label="Range"><option value="">This period</option><option value="all" ${f.scope === 'all' ? 'selected' : ''}>All time</option></select>
-          ${opt('type', ['Income', 'Expense', 'Transfer'], 'All types')}
+          ${opt('type', ['Income', 'Expense', 'Refund', 'Transfer'], 'All types')}
           ${opt('source', fin.sources, 'All sources')}
           ${opt('category', fin.categories.map((c) => c.name), 'All categories')}
           ${opt('sub', subs, 'All subcategories')}
@@ -1009,19 +1027,20 @@
         </div>`; })() : ''}
         <div class="tx-sum">
           <span class="pill">${rows.length} rows</span>
-          <span class="pill good">+${sar2(total('Income'))} income</span>
-          <span class="pill">−${sar2(total('Expense'))} expense</span>
-          ${total('Transfer') ? `<span class="pill info">⇄ ${sar2(total('Transfer'))} transfer</span>` : ''}
+          <span class="pill ty-income">+${sar2(total('Income'))} income</span>
+          <span class="pill ty-expense">−${sar2(total('Expense'))} expense</span>
+          ${total('Refund') ? `<span class="pill ty-refund">↩ ${sar2(total('Refund'))} refund</span>` : ''}
+          ${total('Transfer') ? `<span class="pill ty-transfer">⇄ ${sar2(total('Transfer'))} transfer</span>` : ''}
         </div>
         <div class="table-wrap tx-scroll"><table class="tbl ftbl sticky"><thead><tr><th>Date</th><th>Type</th><th>Source</th><th>Category</th><th>Subcategory</th><th>Note</th><th class="r">Amount</th></tr></thead><tbody>
-        ${rows.length ? rows.map((t) => `<tr>
+        ${rows.length ? rows.map((t) => `<tr class="txr ty-${t.type.toLowerCase()}">
             <td class="num nowrap">${fdt(t.date, { weekday: 'short', day: 'numeric', month: 'short' })}</td>
-            <td><span class="pill ${t.type === 'Income' ? 'good' : t.type === 'Transfer' ? 'info' : ''}">${esc(t.type)}</span></td>
+            <td><span class="pill ty-${t.type.toLowerCase()}">${esc(t.type)}</span></td>
             <td class="nowrap">${esc(t.source)}${t.type === 'Transfer' ? ` → ${t.to ? esc(t.to) : '—'}` : ''}</td>
             <td class="nowrap">${t.category ? `<span class="dot" style="background:${catColor(Math.max(0, ci(t.category)))}"></span>${esc(t.category)}` : '<span class="muted">—</span>'}</td>
             <td class="nowrap">${t.sub ? esc(t.sub) : '<span class="muted">—</span>'}</td>
             <td class="note" dir="auto">${esc(t.note)}</td>
-            <td class="r num amount nowrap ${t.type === 'Income' ? 'in' : ''}">${t.type === 'Income' ? '+' : t.type === 'Expense' ? '−' : '⇄ '}${num2(t.amount)}</td></tr>`).join('') : '<tr><td colspan="7" class="muted">No transactions match.</td></tr>'}
+            <td class="r num amount nowrap ty-${t.type.toLowerCase()}">${t.type === 'Income' || t.type === 'Refund' ? '+' : t.type === 'Expense' ? '−' : '⇄ '}${num2(t.amount)}</td></tr>`).join('') : '<tr><td colspan="7" class="muted">No transactions match.</td></tr>'}
         </tbody></table></div>
         <div class="small muted tx-foot">Add or edit transactions in the Fin Tracking sheet. The app picks them up within a minute, or press Refresh.</div>
       </div>`;

@@ -7,7 +7,7 @@
    so it avoids browser-only APIs and the ?. / ?? operators. */
 (function (root) {
   'use strict';
-  const VERSION = 4; // bump when the numbers change; the app warns if the backend copy is older
+  const VERSION = 5; // bump when the numbers change; the app warns if the backend copy is older
 
   /* ---------- date helpers (UTC, ISO strings) ---------- */
   const D = (iso) => new Date(iso + 'T00:00:00Z');
@@ -167,32 +167,37 @@
     return 'ok';
   }
 
+  // The sheet's spending formulas are SUMIFS(…"Expense"…) − SUMIFS(…"Refund"…) with the same filters,
+  // so a Refund row counts as negative spending; Income sums never include it.
+  const isSpend = (t) => t.type === 'Expense' || t.type === 'Refund';
+  const spendOf = (t) => (t.type === 'Expense' ? t.amount : t.type === 'Refund' ? -t.amount : 0);
+
   /** Everything the Dashboard sheet shows, for one budget month. */
   function period(fin, start, today) {
     const p = periodOf(fin, start);
     const floor = incomeFloor(fin, p);
     const txP = fin.tx.filter((t) => t.date >= p.start && t.date < p.end);
-    const exp = txP.filter((t) => t.type === 'Expense');
+    const exp = txP.filter(isSpend);
     const income = sum(fin.tx.filter((t) => t.type === 'Income' && inP(t, floor, p)), (t) => t.amount);
-    const spent = sum(exp, (t) => t.amount);
+    const spent = sum(exp, spendOf);
     const budget = totalBudget(fin, p);
 
     const categories = fin.categories.map((c) => {
-      const b = budgetFor(fin, p, c.name), s = sum(exp.filter((t) => t.category === c.name), (t) => t.amount);
-      return { name: c.name, base: c.budget, planned: b - c.budget, budget: b, spent: s, remaining: b - s, pct: b ? s / b : 0, status: statusOf(b, s), count: exp.filter((t) => t.category === c.name).length };
+      const b = budgetFor(fin, p, c.name), s = sum(exp.filter((t) => t.category === c.name), spendOf);
+      return { name: c.name, base: c.budget, planned: b - c.budget, budget: b, spent: s, remaining: b - s, pct: b ? s / b : 0, status: statusOf(b, s), count: exp.filter((t) => t.category === c.name && t.type === 'Expense').length };
     });
-    const uncategorized = sum(exp.filter((t) => !t.category), (t) => t.amount);
+    const uncategorized = sum(exp.filter((t) => !t.category), spendOf);
 
-    const balanceOf = (src) => sum(fin.tx, (t) => (t.type === 'Income' && t.source === src ? t.amount : 0) - (t.type === 'Expense' && t.source === src ? t.amount : 0) + (t.type === 'Transfer' && t.to === src ? t.amount : 0) - (t.type === 'Transfer' && t.source === src ? t.amount : 0));
+    const balanceOf = (src) => sum(fin.tx, (t) => (t.type === 'Income' && t.source === src ? t.amount : 0) - (t.source === src ? spendOf(t) : 0) + (t.type === 'Transfer' && t.to === src ? t.amount : 0) - (t.type === 'Transfer' && t.source === src ? t.amount : 0));
     const sources = fin.sources.map((s) => {
       const inc = sum(fin.tx.filter((t) => t.type === 'Income' && t.source === s && inP(t, floor, p)), (t) => t.amount);
-      const out = sum(exp.filter((t) => t.source === s), (t) => t.amount);
+      const out = sum(exp.filter((t) => t.source === s), spendOf);
       const tin = sum(txP.filter((t) => t.type === 'Transfer' && t.to === s), (t) => t.amount);
       const tout = sum(txP.filter((t) => t.type === 'Transfer' && t.source === s), (t) => t.amount);
       return { name: s, income: inc, spent: out, transfers: tin - tout, balance: balanceOf(s), share: income ? inc / income : 0 };
     });
 
-    const subs = fin.subcats.map((s) => ({ name: s.name, category: s.category, spent: sum(exp.filter((t) => t.sub === s.name), (t) => t.amount), count: exp.filter((t) => t.sub === s.name).length }))
+    const subs = fin.subcats.map((s) => ({ name: s.name, category: s.category, spent: sum(exp.filter((t) => t.sub === s.name), spendOf), count: exp.filter((t) => t.sub === s.name && t.type === 'Expense').length }))
       .map((s) => ({ ...s, share: spent ? s.spent / spent : 0 }));
 
     const state = today < p.start ? 'future' : today >= p.end ? 'closed' : 'current';
@@ -220,7 +225,7 @@
       const floor = incomeFloor(fin, p);
       const income = sum(fin.tx.filter((t) => t.type === 'Income' && inP(t, floor, p)), (t) => t.amount);
       const budget = totalBudget(fin, p);
-      const spent = sum(fin.tx.filter((t) => t.type === 'Expense' && inP(t, p.start, p)), (t) => t.amount);
+      const spent = sum(fin.tx.filter((t) => isSpend(t) && inP(t, p.start, p)), spendOf);
       const started = start <= today;
       const plannedSaving = expected - budget;
       planCum += plannedSaving;
@@ -246,7 +251,7 @@
   /** The Wealth sheet: net worth, zakat and the savings plan check. */
   function wealth(fin, today, mon) {
     const r = fin.ref;
-    const sar = sum(fin.tx.filter((t) => t.type === 'Income'), (t) => t.amount) - sum(fin.tx.filter((t) => t.type === 'Expense'), (t) => t.amount);
+    const sar = sum(fin.tx.filter((t) => t.type === 'Income'), (t) => t.amount) - sum(fin.tx, spendOf);
     const keep = 1 - (r.goldLoss || 0);
     const items = [
       { key: 'sar', label: 'SAR accounts', amount: sar, unit: 'SAR', value: sar },
