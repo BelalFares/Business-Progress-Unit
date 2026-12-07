@@ -417,7 +417,8 @@
       { k: 'partner', label: 'Partner (if any)' },
       { k: 'share', label: 'My ownership %', type: 'number' },
       { k: 'budget', label: `Budget (${S.settings.baseCurrency})`, type: 'number', help: 'Planned total spend to compare against in Financial Manager.' },
-      ...(isWorkBiz(b) ? [{ k: 'sheet', label: 'Plan sheet (Google Sheets link)', full: 1, help: 'Read live and read-only in Data & models. Kept in your Drive data only.' }] : []),
+      ...(isWorkBiz(b) ? [{ k: 'sheet', label: 'Plan sheet (Google Sheets link)', full: 1, help: 'Read live and read-only in Data & models. Kept in your Drive data only.' },
+        { k: 'monitor', label: 'Monitoring sheet (Google Sheets link)', full: 1, help: 'The master copy of meetings, actions, people… When set, this tab is read from it and edited only in Sheets.' }] : []),
     ] },
     settings: { label: 'Settings', fields: () => [
       { k: 'dayHours', label: 'Daily work budget (hours)', type: 'number' },
@@ -429,6 +430,7 @@
 
   /* ---------------- render: shell ---------------- */
   function render() {
+    applyMonitors();
     document.documentElement.dataset.theme = S.settings.theme;
     $('.app').classList.toggle('sb-collapsed', UI.collapsed);
     renderSidebar(); renderTopbar(); renderContent();
@@ -527,8 +529,9 @@
     if (UI.tab !== 'finance' && !BIZ(UI.tab)) UI.tab = S.businesses.length ? S.businesses[0].id : 'finance';
     if (CLOUD && !Cloud.ready && !S.fin && !S.businesses.length) el.innerHTML = `<div class="page"><div class="card connect"><div class="hero-icon">${ic('cloud')}</div><h3>Loading your workspace from Drive…</h3><p class="muted">This takes a few seconds the first time on a device.</p></div></div>`;
     else if (UI.tab === 'finance') el.innerHTML = `<div class="page">${financeView()}</div>`;
-    else el.innerHTML = `<div class="page">${bizView(BIZ(UI.tab))}</div>`;
+    else el.innerHTML = `<div class="page${isMastered(UI.tab) ? ' ro' : ''}">${bizView(BIZ(UI.tab))}</div>`;
     const cb = BIZ(UI.tab);
+    if (isMastered(cb?.id)) setTimeout(() => loadMonitor(cb.id), 0);
     if (cb?.kind === 'job' && cb.sheet && ['overview', 'plan'].includes(UI.sub[cb.id] || 'overview')) setTimeout(() => loadPlan(cb.id), 0);
     el.style.setProperty('--biz', UI.tab === 'finance' ? 'var(--s6)' : bizColor(UI.tab));
     bindDnD();
@@ -571,11 +574,13 @@
           </div>
         </div>
         <div class="hero-actions">
-          ${work ? `<button class="btn" data-act="add" data-type="meeting">${ic('users')} Meeting</button>` : `<button class="btn" data-act="add" data-type="log">${ic('clock')} Log</button>`}
-          <button class="btn primary" data-act="add" data-type="action">${ic('plus')} Action</button>
+          ${isMastered(b.id) ? `${monState(b.id).data?.url ? `<a class="btn primary" href="${esc(monState(b.id).data.url)}" target="_blank" rel="noopener">${ic('edit')} Edit in Sheets</a>` : ''}<button class="btn" data-act="mon-refresh" title="Read the monitoring sheet again">${ic('refresh')} Refresh</button>`
+            : `${work ? `<button class="btn" data-act="add" data-type="meeting">${ic('users')} Meeting</button>` : `<button class="btn" data-act="add" data-type="log">${ic('clock')} Log</button>`}
+          <button class="btn primary" data-act="add" data-type="action">${ic('plus')} Action</button>`}
           <button class="icon-btn" data-act="edit-biz" title="Edit business">${ic('edit')}</button>
         </div>
       </section>
+      ${isMastered(b.id) ? monBar(b) : ''}
       <nav class="subtabs">${subs.map(([k, l]) => `<button class="subtab ${sub === k ? 'active' : ''}" data-act="sub" data-id="${k}">${l}${counts[k] ? `<span class="c">${counts[k]}</span>` : ''}</button>`).join('')}</nav>
       ${({ overview: work ? workOverview : overviewView, milestones: milestonesView, actions: actionsView, decisions: decisionsView, log: logView, deps: depsView, team: teamView,
         meetings: meetingsView, questions: questionsView, people: peopleView, knowledge: knowledgeView, plan: planView })[sub](b, m)}`;
@@ -655,7 +660,7 @@
             }).join('')}</div>` : '<div class="empty">No milestones yet</div>'}
           </div>
           <div class="card">
-            <div class="card-head"><h3>Waiting on</h3><span class="sub">${waiting.length + blocked.length} item(s)</span></div>
+            <div class="card-head"><h3>Waiting on</h3><span class="sub">${waiting.length + blocked.length} item${waiting.length + blocked.length === 1 ? '' : 's'}</span></div>
             <div class="list">
               ${waiting.map((d) => `<div class="row"><span class="pill warn">${d.type === 'cross' ? 'Cross' : d.type === 'external' ? 'External' : 'Internal'}</span><div class="grow"><div class="title">${esc(d.title)}</div><div class="meta"><span>${esc(d.party)}</span><span>${dueText(d.expected)}</span></div></div></div>`).join('')}
               ${blocked.map((a) => `<div class="row"><span class="lock">${ic('lock')}</span><div class="grow"><div class="title">${esc(a.title)}</div><div class="meta">${unmetDeps(a).length ? 'waits on ' + esc(unmetDeps(a).map((x) => x.title).join(', ')) : 'marked blocked'}</div></div></div>`).join('')}
@@ -700,7 +705,7 @@
     const col = (a) => isDone(a) ? 'done' : isBlocked(a) ? 'blocked' : a.status;
     const pr = { P1: 0, P2: 1, P3: 2 };
     return `<div class="section-head"><h3>Actions board</h3><div class="tools">
-        <select class="input" data-filter="milestone"><option value="">All milestones</option>${of('milestones', b.id).map((m) => `<option value="${m.id}" ${f.milestone === m.id ? 'selected' : ''}>${esc(m.title)}</option>`).join('')}</select>
+        ${of('milestones', b.id).length ? `<select class="input" data-filter="milestone"><option value="">All milestones</option>${of('milestones', b.id).map((m) => `<option value="${m.id}" ${f.milestone === m.id ? 'selected' : ''}>${esc(m.title)}</option>`).join('')}</select>` : ''}
         <select class="input" data-filter="owner"><option value="">All owners</option>${owners(b.id).map(([v]) => `<option ${f.owner === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
         <button class="btn primary" data-act="add" data-type="action">${ic('plus')} Action</button></div></div>
       <div class="kanban">${COLS.map(([k, l]) => {
@@ -716,7 +721,7 @@
             </div>`;
           }).join('')}</div>`;
       }).join('')}</div>
-      <p class="small muted mt">Drag cards between columns, or tap a card to change its status. Actions with unfinished dependencies stay in <b>Blocked</b> automatically until those are done.</p>`;
+      <p class="small muted mt rw-hint">Drag cards between columns, or tap a card to change its status. Actions with unfinished dependencies stay in <b>Blocked</b> automatically until those are done.</p>`;
   }
 
   function decisionsView(b) {
@@ -839,7 +844,7 @@
       ${team.map((p) => `<tr><td><b>${esc(p.name)}</b><div class="small muted">${esc([p.role, p.squad].filter(Boolean).join(' · '))}</div></td>
         ${ACC.map(([k, l]) => { const v = p['acc_' + k] || ''; const [c, tip] = ACC_ST[v] || ACC_ST['']; return `<td class="c"><button class="acc-dot ${c}" data-act="acc" data-id="${p.id}" data-k="${k}" title="${esc(l)}: ${tip}. Click to change." aria-label="${esc(p.name)} ${esc(l)}: ${tip}">${v === 'done' ? ic('check') : v === 'waiting' ? ic('clock') : v === 'todo' ? '' : '–'}</button></td>`; }).join('')}</tr>`).join('')}
       </tbody></table></div>
-      <div class="acc-legend small muted"><span><i class="acc-dot todo"></i>To do</span><span><i class="acc-dot wait"></i>Waiting on others</span><span><i class="acc-dot done"></i>Done</span><span><i class="acc-dot na"></i>Not tracked</span><span>Click a dot to move it on.</span></div>`;
+      <div class="acc-legend small muted"><span><i class="acc-dot todo"></i>To do</span><span><i class="acc-dot wait"></i>Waiting on others</span><span><i class="acc-dot done"></i>Done</span><span><i class="acc-dot na"></i>Not tracked</span><span class="rw-hint">Click a dot to move it on.</span></div>`;
   }
 
   function meetingMini(m) {
@@ -950,6 +955,132 @@
         : '<div class="empty"><strong>No notes yet</strong>Keep context, use cases, systems and ideas here.</div>'}`;
   }
 
+  /* ---- monitoring sheet: the master copy of a work business, read live and read-only ---- */
+  const MON_COLLS = ['people', 'meetings', 'actions', 'decisions', 'questions', 'notes', 'logs'];
+  const MON_MAP = {
+    act: { todo: 'To do', doing: 'In progress', blocked: 'Blocked', done: 'Done' },
+    q: { open: 'Open', answered: 'Answered', dropped: 'Dropped' },
+    dec: { pending: 'Pending', decided: 'Decided', revisit: 'Revisit' },
+    side: { team: 'Our team', client: 'Client', other: 'Other' },
+    acc: { todo: 'To do', waiting: 'Waiting', done: 'Done' },
+    note: { context: 'Context', usecase: 'Use case', system: 'Systems & data', idea: 'Idea' },
+    impact: { low: 'Low', medium: 'Medium', high: 'High' },
+    prio: { P1: 'P1', P2: 'P2', P3: 'P3' },
+  };
+  const isMastered = (biz) => { const b = BIZ(biz); return !!(b && b.kind === 'job' && b.monitor); };
+  function monState(biz) {
+    UI.mons = UI.mons || {};
+    if (!UI.mons[biz]) UI.mons[biz] = { data: readJSON(KEY + '.mon.' + biz) };
+    return UI.mons[biz];
+  }
+  async function loadMonitor(biz, force) {
+    const P = monState(biz);
+    if (P.loading || !isMastered(biz)) return;
+    if (Cloud.dirty || Cloud.pushing) { setTimeout(() => loadMonitor(biz, force), 1200); return; } // the server reads the link from saved data
+    if (!force && P.tried && Date.now() - (P.data?.readAt || 0) < 120000) return;
+    if (!CLOUD || !Cloud.session) { P.error = 'Sign in to read the monitoring sheet.'; return; }
+    P.loading = true; P.tried = true; P.error = '';
+    try {
+      const d = await api('plan', { biz, which: 'monitor' });
+      if (d.linked === false) throw new Error('No monitoring sheet link is saved on this business yet.');
+      P.data = d; P.parsed = null;
+      try { localStorage.setItem(KEY + '.mon.' + biz, JSON.stringify(d)); } catch (e) { /* keep it in memory only */ }
+      if (force) toast('Monitoring sheet read');
+    } catch (e) { P.error = e.message; if (force) toast(e.message, true); }
+    finally { P.loading = false; if (UI.tab === biz) render(); else renderSidebar(); }
+  }
+
+  const monTxt = (v) => String(v ?? '').trim();
+  const monDate = (v) => {
+    if (typeof v === 'number' && isFinite(v)) return new Date(Math.round((Math.floor(v) - 25569) * 864e5)).toISOString().slice(0, 10);
+    const s = monTxt(v); if (!s) return '';
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    const t = Date.parse(s); return isNaN(t) ? s : isoOf(new Date(t));
+  };
+  const monTime = (v) => {
+    if (typeof v === 'number' && isFinite(v)) { const m = Math.round((v % 1) * 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
+    const s = monTxt(v), m = /^(\d{1,2})[:.](\d{2})\s*(am|pm)?/i.exec(s); if (!m) return s;
+    let h = +m[1]; if (m[3] && /pm/i.test(m[3]) && h < 12) h += 12; if (m[3] && /am/i.test(m[3]) && h === 12) h = 0;
+    return String(h).padStart(2, '0') + ':' + m[2];
+  };
+  const monList = (v) => monTxt(v).split(/[,;\n]/).map((x) => x.trim()).filter(Boolean);
+
+  function parseMonitor(D, biz) {
+    const warns = [], recs = {}, seen = new Set();
+    const tab = (name) => (D.sheets || []).find((s) => s.title.trim().toLowerCase() === name.toLowerCase());
+    const rows = (name, first) => {
+      const s = tab(name);
+      if (!s) { warns.push(`No "${name}" tab.`); return []; }
+      const v = s.values || [], h = v.findIndex((r) => monTxt(r[0]).toLowerCase() === first.toLowerCase());
+      if (h < 0) { warns.push(`${name}: header "${first}" not found in column A.`); return []; }
+      const head = v[h].map(monTxt), out = [];
+      for (let i = h + 1; i < v.length; i++) {
+        const r = v[i] || []; if (!r.some((x) => monTxt(x))) continue;
+        const o = { _row: i + 1 }; head.forEach((k, j) => { if (k) o[k] = r[j]; }); out.push(o);
+      }
+      return out;
+    };
+    const code = (map, v, def, where) => {
+      const s = monTxt(v); if (!s) return def;
+      const k = Object.keys(map).find((c) => c.toLowerCase() === s.toLowerCase() || map[c].toLowerCase() === s.toLowerCase());
+      if (k == null) { warns.push(`${where}: "${s}" is not an allowed value (see Lists).`); return def; }
+      return k;
+    };
+    const idOf = (r, col, prefix, name) => {
+      let id = monTxt(r[col]);
+      if (!id) { id = `${prefix}_${biz}_r${r._row}`; warns.push(`${name} row ${r._row}: no ID.`); }
+      if (seen.has(id)) { warns.push(`${name} row ${r._row}: ID ${id} is used twice.`); id = `${id}_r${r._row}`; }
+      seen.add(id); return id;
+    };
+    // people first: names are how meetings and owners refer to them
+    recs.people = rows('People', 'Person ID').filter((r) => monTxt(r.Name)).map((r) => {
+      const p = { id: idOf(r, 'Person ID', 'p', 'People'), biz, name: monTxt(r.Name), side: code(MON_MAP.side, r.Side, 'client', `People row ${r._row} Side`), role: monTxt(r.Role), org: monTxt(r.Organisation), squad: monTxt(r.Squad), contact: monTxt(r.Contact), notes: monTxt(r.Notes) };
+      ACC.forEach(([k, l]) => { p['acc_' + k] = code(MON_MAP.acc, r[l], '', `People row ${r._row} ${l}`); });
+      return p;
+    });
+    const byName = new Map(recs.people.map((p) => [p.name.toLowerCase(), p.id]));
+    const known = (n) => n === 'Me' || byName.has(n.toLowerCase());
+    recs.meetings = rows('Meetings', 'Meeting ID').filter((r) => monTxt(r.Title)).map((r) => {
+      const att = [], guests = monList(r['Other attendees']);
+      monList(r.Attendees).forEach((n) => { const id = byName.get(n.toLowerCase()); if (id) att.push(id); else { guests.push(n); warns.push(`Meetings row ${r._row}: attendee "${n}" is not in People.`); } });
+      return { id: idOf(r, 'Meeting ID', 'mtg', 'Meetings'), biz, date: monDate(r.Date), time: monTime(r.Start), end: monTime(r.End), title: monTxt(r.Title), kind: monTxt(r.Type), place: monTxt(r.Place), attendees: att, guests: guests.join(', '), notes: monTxt(r['Minutes / notes']) };
+    });
+    const meetIds = new Set(recs.meetings.map((m) => m.id));
+    const meetRef = (r, name) => { const id = monTxt(r['Meeting ID']); if (id && !meetIds.has(id)) warns.push(`${name} row ${r._row}: meeting ${id} not found.`); return meetIds.has(id) ? id : ''; };
+    recs.actions = rows('Actions', 'Action ID').filter((r) => monTxt(r.Action)).map((r) => {
+      const owner = monTxt(r.Owner) || 'Me'; if (!known(owner)) warns.push(`Actions row ${r._row}: owner "${owner}" is not in People.`);
+      return { id: idOf(r, 'Action ID', 'act', 'Actions'), biz, milestoneId: '', title: monTxt(r.Action), owner, priority: code(MON_MAP.prio, r.Priority, 'P2', `Actions row ${r._row} Priority`), status: code(MON_MAP.act, r.Status, 'todo', `Actions row ${r._row} Status`), due: monDate(r.Due), estimate: 0, deps: monList(r['Depends on']), meetingId: meetRef(r, 'Actions'), notes: monTxt(r.Notes), created: monDate(r.Created), doneAt: monDate(r['Done on']), _row: r._row };
+    });
+    const actIds = new Set(recs.actions.map((a) => a.id));
+    recs.actions.forEach((a) => { a.deps = a.deps.filter((d) => { if (actIds.has(d)) return true; warns.push(`Actions row ${a._row}: depends on ${d}, which is not in Actions.`); return false; }); if (a.status === 'done' && !a.doneAt) a.doneAt = a.created || ''; delete a._row; });
+    recs.decisions = rows('Decisions', 'Decision ID').filter((r) => monTxt(r['Decision to make'])).map((r) => ({ id: idOf(r, 'Decision ID', 'dec', 'Decisions'), biz, date: monDate(r.Date), title: monTxt(r['Decision to make']), context: monTxt(r.Context), options: monTxt(r.Options), decision: monTxt(r['Decision taken']), rationale: monTxt(r.Rationale), status: code(MON_MAP.dec, r.Status, 'pending', `Decisions row ${r._row} Status`), impact: code(MON_MAP.impact, r.Impact, 'medium', `Decisions row ${r._row} Impact`), owner: monTxt(r.Owner) || 'Me', meetingId: meetRef(r, 'Decisions') }));
+    recs.questions = rows('Questions', 'Question ID').filter((r) => monTxt(r.Question)).map((r) => ({ id: idOf(r, 'Question ID', 'q', 'Questions'), biz, title: monTxt(r.Question), askTo: monTxt(r['Who can answer']), status: code(MON_MAP.q, r.Status, 'open', `Questions row ${r._row} Status`), raised: monDate(r.Raised), answeredOn: monDate(r['Answered on']), meetingId: meetRef(r, 'Questions'), answer: monTxt(r.Answer) }));
+    recs.notes = rows('Knowledge', 'Note ID').filter((r) => monTxt(r.Title)).map((r) => ({ id: idOf(r, 'Note ID', 'note', 'Knowledge'), biz, kind: code(MON_MAP.note, r.Section, 'context', `Knowledge row ${r._row} Section`), title: monTxt(r.Title), date: monDate(r.Date), body: monTxt(r.Details) }));
+    recs.logs = rows('Log', 'Log ID').filter((r) => monTxt(r['What was done'])).map((r) => ({ id: idOf(r, 'Log ID', 'log', 'Log'), biz, date: monDate(r.Date) || todayISO(), minutes: +r.Minutes || 0, kind: 'note', text: monTxt(r['What was done']), wins: monTxt(r.Wins), blockers: monTxt(r.Blockers) }));
+    return { recs, warns };
+  }
+
+  /** puts the sheet's records in place of the business's own (timer sessions stay) */
+  function applyMonitors() {
+    S.businesses.forEach((b) => {
+      if (!isMastered(b.id)) return;
+      const P = monState(b.id); if (!P.data?.sheets) return;
+      if (!P.parsed) P.parsed = parseMonitor(P.data, b.id);
+      MON_COLLS.forEach((c) => {
+        const keep = c === 'logs' ? S.logs.filter((x) => x.biz === b.id && x.kind === 'session') : [];
+        S[c] = S[c].filter((x) => x.biz !== b.id).concat(P.parsed.recs[c], keep);
+      });
+    });
+  }
+
+  function monBar(b) {
+    const P = monState(b.id), D = P.data, w = P.parsed?.warns || [];
+    return `<div class="src-bar ${P.error ? 'bad' : w.length ? 'warn' : ''}">${ic(P.error ? 'alert' : 'link')}
+      <span class="grow">${D?.sheets ? `From <b>${esc(D.name)}</b> · read ${relTime(D.readAt)}${P.loading ? ' · reading…' : ''}` : P.loading ? 'Reading the monitoring sheet…' : 'Not read yet: showing the last saved copy.'}${P.error ? ` · <span>${esc(P.error)}</span>` : ''} · read-only here, edit in Sheets</span>
+      ${w.length ? `<details><summary>${w.length} sheet check${w.length === 1 ? '' : 's'}</summary><ul>${w.slice(0, 40).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : D?.sheets ? '<span class="ok">sheet check passed</span>' : ''}
+    </div>`;
+  }
+
   /* ---- plan sheet (read-only, live from Google Sheets through the connector) ---- */
   function planState(biz) {
     UI.plans = UI.plans || {};
@@ -959,6 +1090,7 @@
   async function loadPlan(biz, force) {
     const P = planState(biz);
     if (P.loading || (P.tried && !force)) return;
+    if (Cloud.dirty || Cloud.pushing) { setTimeout(() => loadPlan(biz, force), 1200); return; } // the server reads the link from saved data
     if (!CLOUD || !Cloud.session) { P.error = 'The plan sheet is read through the Drive connection. Sign in to read it.'; return; }
     P.loading = true; P.tried = true; P.error = '';
     if (UI.tab === biz) renderContent();
@@ -1579,7 +1711,8 @@
       return commit('', 'Settings updated');
     }
     const sc = SCHEMA[type];
-    if (type === 'biz') { const was = item.sheet; Object.assign(item, data); if (was !== item.sheet && UI.plans?.[item.id]) { UI.plans[item.id] = { data: null }; localStorage.removeItem(KEY + '.plan.' + item.id); } return commit(item.id, `Business details updated`); }
+    if (type === 'biz') { const was = item.sheet; Object.assign(item, data); if (was !== item.sheet && UI.plans?.[item.id]) { UI.plans[item.id] = { data: null }; localStorage.removeItem(KEY + '.plan.' + item.id); }
+      if (UI.mons?.[item.id]) { UI.mons[item.id] = { data: null }; localStorage.removeItem(KEY + '.mon.' + item.id); } return commit(item.id, `Business details updated`); }
     if (item) {
       const wasDone = item.status;
       Object.assign(item, data);
@@ -1613,6 +1746,7 @@
     if (!t) return;
     const act = t.dataset.act, id = t.dataset.id, type = t.dataset.type;
     if (act === 'close-modal-bg' && e.target !== t) return;
+    if (['add', 'edit', 'del', 'toggle', 'acc'].includes(act) && type !== 'biz' && isMastered(UI.tab)) { toast('This tab is edited in its monitoring sheet: use "Edit in Sheets".'); return; }
     switch (act) {
       case 'menu': $('.app').classList.add('sb-open'); break;
       case 'close-menu': $('.app').classList.remove('sb-open'); break;
@@ -1629,6 +1763,7 @@
       }
       case 'plan-sub': UI.planSub = id; renderContent(); break;
       case 'plan-refresh': loadPlan(UI.tab, true); break;
+      case 'mon-refresh': loadMonitor(UI.tab, true); break;
       case 'edit': { const item = S[SCHEMA[type].coll].find((x) => x.id === id); if (item) openForm(type, item); break; }
       case 'edit-biz': openForm('biz', BIZ(UI.tab)); break;
       case 'settings': $('.app').classList.remove('sb-open'); openForm('settings'); break;
@@ -1706,6 +1841,7 @@
     const f = e.target.dataset.form; if (!f) return;
     e.preventDefault();
     const fd = new FormData(e.target);
+    if ((f === 'quick-action' || f === 'quick-log') && isMastered(UI.tab)) return;
     if (f === 'quick-action') {
       const title = String(fd.get('title') || '').trim(); if (!title) return;
       S.actions.push({ id: uid('action'), biz: UI.tab, title, milestoneId: '', owner: 'Me', priority: 'P2', status: 'todo', due: '', estimate: 30, deps: [], notes: '', created: todayISO(), doneAt: '' });
@@ -1754,6 +1890,7 @@
 
   /* drag & drop on the kanban */
   function bindDnD() {
+    if (isMastered(UI.tab)) { $$('.kcard').forEach((c) => c.removeAttribute('draggable')); return; }
     $$('.kcard').forEach((c) => {
       c.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', c.dataset.id); c.classList.add('dragging'); });
       c.addEventListener('dragend', () => c.classList.remove('dragging'));

@@ -5,8 +5,9 @@
  *  - Finance: reads the Fin Tracking Google Sheet READ-ONLY and returns its data plus computed stats.
  *    The script only has the spreadsheets.readonly permission for other files, so it cannot change
  *    Fin Tracking even by mistake. FinEngine.gs (a copy of docs/js/fin-engine.js) does the maths.
- *  - Plan sheets: a business can link one more Google Sheet (its "plan sheet"). It is read READ-ONLY,
- *    and only the link saved on that business in State is used, never a link sent by the browser.
+ *  - Linked sheets: a business can link a "plan sheet" (technical plan) and a "monitoring sheet" (the master
+ *    copy of its meetings, actions, people...). Both are read READ-ONLY, and only the links saved on that
+ *    business in State are used, never a link sent by the browser.
  *  - Businesses: milestones, actions, decisions, logs... are stored as JSON in this sheet's State tab.
  *  - Access: only emails listed in the Access tab can sign in. Google sign-in is verified on the
  *    server, then the browser gets a session that expires (Settings → "Session hours").
@@ -33,7 +34,7 @@ function doPost(e) {
       case 'bootstrap': data = bootstrap_(user); break;
       case 'sync':      data = sync_(req.rev, req.finRev); break;
       case 'fin':       data = finSafe_(''); break;
-      case 'plan':      data = plan_(req.biz); break;
+      case 'plan':      data = plan_(req.biz, req.which === 'monitor' ? 'monitor' : 'sheet'); break;
       case 'save':      data = save_(user, req.rev, req.state); break;
       case 'seed':      data = { state: seed_() }; break;
       case 'signout':   endSession_(req.session); data = true; break;
@@ -230,24 +231,29 @@ function readFin_() {
 // ------------------------------------------------------------------ plan sheets (read-only)
 const PLAN_MAX_ROWS = 600, PLAN_MAX_COLS = 30;
 
-/** Every tab of the sheet linked to a business, as displayed text. Filters and hidden rows do not apply. */
-function plan_(biz) {
+/**
+ * Every tab of a sheet linked to a business. Filters and hidden rows do not apply.
+ * which = 'sheet' (plan sheet, text as displayed) or 'monitor' (monitoring sheet, raw values: dates and
+ * times as serial numbers, so they read the same whatever their display format).
+ */
+function plan_(biz, which) {
   const st = readState_().state || {};
   const b = (st.businesses || []).filter(function (x) { return x && x.id === biz; })[0];
   if (!b) throw new Error('Unknown business.');
-  const m = /\/d\/([a-zA-Z0-9_-]{20,})/.exec(String(b.sheet || ''));
+  const raw = which === 'monitor';
+  const m = /\/d\/([a-zA-Z0-9_-]{20,})/.exec(String((raw ? b.monitor : b.sheet) || ''));
   if (!m) return { linked: false };
   const id = m[1];
   let meta;
   try { meta = Sheets.Spreadsheets.get(id, { fields: 'properties.title,sheets.properties(title,sheetId)' }); }
-  catch (e) { throw new Error('Cannot open the plan sheet (' + String(e.message || e) + '). Check the link on the business.'); }
+  catch (e) { throw new Error('Cannot open the ' + (raw ? 'monitoring' : 'plan') + ' sheet (' + String(e.message || e) + '). Check the link on the business.'); }
   const tabs = meta.sheets.map(function (s) { return s.properties; });
   const res = Sheets.Spreadsheets.Values.batchGet(id, {
     ranges: tabs.map(function (t) { return "'" + t.title.replace(/'/g, "''") + "'!A1:" + col_(PLAN_MAX_COLS) + PLAN_MAX_ROWS; }),
-    valueRenderOption: 'FORMATTED_VALUE',
+    valueRenderOption: raw ? 'UNFORMATTED_VALUE' : 'FORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER',
   });
   const sheets = (res.valueRanges || []).map(function (vr, i) {
-    return { title: tabs[i].title, gid: tabs[i].sheetId, values: (vr.values || []).map(function (r) { return r.map(String); }) };
+    return { title: tabs[i].title, gid: tabs[i].sheetId, values: (vr.values || []).map(function (r) { return raw ? r : r.map(String); }) };
   });
   return { linked: true, name: meta.properties.title, url: 'https://docs.google.com/spreadsheets/d/' + id + '/edit', readAt: Date.now(), sheets: sheets };
 }
