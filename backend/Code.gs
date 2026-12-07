@@ -5,6 +5,8 @@
  *  - Finance: reads the Fin Tracking Google Sheet READ-ONLY and returns its data plus computed stats.
  *    The script only has the spreadsheets.readonly permission for other files, so it cannot change
  *    Fin Tracking even by mistake. FinEngine.gs (a copy of docs/js/fin-engine.js) does the maths.
+ *  - Plan sheets: a business can link one more Google Sheet (its "plan sheet"). It is read READ-ONLY,
+ *    and only the link saved on that business in State is used, never a link sent by the browser.
  *  - Businesses: milestones, actions, decisions, logs... are stored as JSON in this sheet's State tab.
  *  - Access: only emails listed in the Access tab can sign in. Google sign-in is verified on the
  *    server, then the browser gets a session that expires (Settings → "Session hours").
@@ -31,6 +33,7 @@ function doPost(e) {
       case 'bootstrap': data = bootstrap_(user); break;
       case 'sync':      data = sync_(req.rev, req.finRev); break;
       case 'fin':       data = finSafe_(''); break;
+      case 'plan':      data = plan_(req.biz); break;
       case 'save':      data = save_(user, req.rev, req.state); break;
       case 'seed':      data = { state: seed_() }; break;
       case 'signout':   endSession_(req.session); data = true; break;
@@ -222,6 +225,31 @@ function readFin_() {
   });
   const rev = Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(raw), Utilities.Charset.UTF_8));
   return { id: id, title: meta.properties.title, rev: rev, wb: { sheets: sheets, date1904: false } };
+}
+
+// ------------------------------------------------------------------ plan sheets (read-only)
+const PLAN_MAX_ROWS = 600, PLAN_MAX_COLS = 30;
+
+/** Every tab of the sheet linked to a business, as displayed text. Filters and hidden rows do not apply. */
+function plan_(biz) {
+  const st = readState_().state || {};
+  const b = (st.businesses || []).filter(function (x) { return x && x.id === biz; })[0];
+  if (!b) throw new Error('Unknown business.');
+  const m = /\/d\/([a-zA-Z0-9_-]{20,})/.exec(String(b.sheet || ''));
+  if (!m) return { linked: false };
+  const id = m[1];
+  let meta;
+  try { meta = Sheets.Spreadsheets.get(id, { fields: 'properties.title,sheets.properties(title,sheetId)' }); }
+  catch (e) { throw new Error('Cannot open the plan sheet (' + String(e.message || e) + '). Check the link on the business.'); }
+  const tabs = meta.sheets.map(function (s) { return s.properties; });
+  const res = Sheets.Spreadsheets.Values.batchGet(id, {
+    ranges: tabs.map(function (t) { return "'" + t.title.replace(/'/g, "''") + "'!A1:" + col_(PLAN_MAX_COLS) + PLAN_MAX_ROWS; }),
+    valueRenderOption: 'FORMATTED_VALUE',
+  });
+  const sheets = (res.valueRanges || []).map(function (vr, i) {
+    return { title: tabs[i].title, gid: tabs[i].sheetId, values: (vr.values || []).map(function (r) { return r.map(String); }) };
+  });
+  return { linked: true, name: meta.properties.title, url: 'https://docs.google.com/spreadsheets/d/' + id + '/edit', readAt: Date.now(), sheets: sheets };
 }
 
 /** Same shape the browser's .xlsx reader gives the engine: cells by A1 reference. */

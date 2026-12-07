@@ -59,6 +59,7 @@
     version: 1,
     settings: { theme: 'light', dayHours: 8, baseCurrency: 'EGP', fx: { EGP: 1, SAR: 13.2, USD: 49.5 } },
     businesses: [], milestones: [], actions: [], decisions: [], logs: [], deps: [], risks: [], people: [], txns: [], audit: [],
+    meetings: [], questions: [], notes: [],
     timer: { running: false, biz: '', start: 0 },
   });
   const Cloud = {
@@ -265,7 +266,7 @@
     const done = acts.filter(isDone).length;
     const t = todayISO();
     const weekMin = of('logs', biz).filter((l) => l.date > addDays(t, -7)).reduce((s, l) => s + (+l.minutes || 0), 0);
-    const lastLog = of('logs', biz).map((l) => l.date).sort().pop();
+    const lastLog = [...of('logs', biz).map((l) => l.date), ...of('meetings', biz).map((x) => x.date).filter((d) => d <= t)].sort().pop();
     const ref = lastLog || BIZ(biz)?.startDate || t;
     const stale = Math.max(0, daysBetween(ref, t));
     const overdue = acts.filter(isOverdue).length;
@@ -296,6 +297,9 @@
   const owners = (biz) => { const b = BIZ(biz); const set = new Set(['Me']); if (b?.partner) set.add(b.partner); of('people', biz).forEach((p) => set.add(p.name)); return opt([...set]); };
   const msOptions = (biz) => [['', '— No milestone —'], ...of('milestones', biz).map((m) => [m.id, m.title])];
   const bizOptions = () => S.businesses.map((b) => [b.id, b.name]);
+  const isWorkBiz = (id) => BIZ(id)?.kind === 'job';
+  const meetOptions = (biz) => [['', '— None —'], ...meetingsOf(biz).map((m) => [m.id, `${fmtDate(m.date)} · ${m.title}`])];
+  const accField = ([k, l], i) => ({ k: 'acc_' + k, label: l, type: 'select', options: opt([['', '— not tracked'], ['todo', 'To do'], ['waiting', 'Waiting on others'], ['done', 'Done']]), help: i === 0 ? 'Access & onboarding, for team members' : '' });
   const CATS = ['Capital injection', 'Rent & lease', 'Legal & licensing', 'Salaries', 'Inventory / stock', 'Equipment & fit-out', 'Branding & design', 'Marketing', 'Software & cloud', 'Research', 'Logistics', 'Salary', 'Sales revenue', 'Other'];
 
   const SCHEMA = {
@@ -315,8 +319,9 @@
       { k: 'due', label: 'Due date', type: 'date' },
       { k: 'estimate', label: 'Estimate (minutes)', type: 'number' },
       { k: 'deps', label: 'Depends on (must finish first)', type: 'multi', full: 1, options: of('actions', b).filter((a) => !item || a.id !== item.id).map((a) => [a.id, a.title + (isDone(a) ? ' ✓' : '')]) },
+      ...(isWorkBiz(b) ? [{ k: 'meetingId', label: 'From meeting', type: 'select', options: meetOptions(b), full: 1 }] : []),
       { k: 'notes', label: 'Notes', type: 'textarea', full: 1 },
-    ] },
+    ].filter((f) => !(isWorkBiz(b) && f.k === 'milestoneId' && !of('milestones', b).length)) },
     decision: { coll: 'decisions', label: 'Decision', fields: (b) => [
       { k: 'title', label: 'Decision to make', req: 1, full: 1 },
       { k: 'context', label: 'Context / why it matters', type: 'textarea', full: 1 },
@@ -327,6 +332,7 @@
       { k: 'impact', label: 'Impact', type: 'select', options: opt([['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]) },
       { k: 'date', label: 'Date', type: 'date' },
       { k: 'owner', label: 'Decision owner', type: 'select', options: owners(b) },
+      ...(isWorkBiz(b) ? [{ k: 'meetingId', label: 'From meeting', type: 'select', options: meetOptions(b) }] : []),
     ] },
     log: { coll: 'logs', label: 'Log entry', fields: () => [
       { k: 'date', label: 'Date', type: 'date' },
@@ -352,11 +358,46 @@
       { k: 'owner', label: 'Owner', type: 'select', options: owners(b) },
       { k: 'mitigation', label: 'Mitigation plan', type: 'textarea', full: 1 },
     ] },
-    person: { coll: 'people', label: 'Person', fields: () => [
+    person: { coll: 'people', label: 'Person', fields: (b) => isWorkBiz(b) ? [
+      { k: 'name', label: 'Name', req: 1 },
+      { k: 'role', label: 'Role / title' },
+      { k: 'side', label: 'Side', type: 'select', options: opt([['team', 'Our team'], ['client', 'Client / stakeholder'], ['other', 'Other']]) },
+      { k: 'org', label: 'Organisation' },
+      { k: 'squad', label: 'Squad / unit' },
+      { k: 'contact', label: 'Contact (phone / email)' },
+      { k: 'notes', label: 'Notes', type: 'textarea', full: 1 },
+      ...ACC.map(accField),
+    ] : [
       { k: 'name', label: 'Name', req: 1 },
       { k: 'role', label: 'Role / responsibility' },
       { k: 'contact', label: 'Contact (phone / email)', full: 1 },
       { k: 'notes', label: 'Notes', type: 'textarea', full: 1 },
+    ] },
+    meeting: { coll: 'meetings', label: 'Meeting', fields: (b) => [
+      { k: 'title', label: 'Meeting / topic', req: 1, full: 1 },
+      { k: 'date', label: 'Date', type: 'date', req: 1 },
+      { k: 'time', label: 'Start time', type: 'time' },
+      { k: 'end', label: 'End time', type: 'time' },
+      { k: 'place', label: 'Place (on site, Teams…)' },
+      { k: 'kind', label: 'Type', type: 'select', options: opt(['Meeting', 'Onboarding', 'Handover', 'Working session', 'Review', '1:1', 'Workshop', 'Other']) },
+      { k: 'attendees', label: 'Attendees', type: 'multi', full: 1, options: of('people', b).map((p) => [p.id, p.name]), empty: 'Add people in People & access first.' },
+      { k: 'guests', label: 'Other attendees (comma separated)', full: 1 },
+      { k: 'notes', label: 'Minutes / notes', type: 'textarea', full: 1, tall: 1, help: 'Add its actions, decisions and questions from the meeting card after saving.' },
+    ] },
+    question: { coll: 'questions', label: 'Question', fields: (b) => [
+      { k: 'title', label: 'Question', req: 1, full: 1 },
+      { k: 'askTo', label: 'Who can answer', list: owners(b).map(([v]) => v).filter((v) => v !== 'Me') },
+      { k: 'status', label: 'Status', type: 'select', options: opt([['open', 'Open'], ['answered', 'Answered'], ['dropped', 'Dropped']]) },
+      { k: 'raised', label: 'Raised on', type: 'date' },
+      { k: 'answeredOn', label: 'Answered on', type: 'date' },
+      { k: 'meetingId', label: 'From meeting', type: 'select', options: meetOptions(b), full: 1 },
+      { k: 'answer', label: 'Answer', type: 'textarea', full: 1 },
+    ] },
+    note: { coll: 'notes', label: 'Note', fields: () => [
+      { k: 'title', label: 'Title', req: 1, full: 1 },
+      { k: 'kind', label: 'Section', type: 'select', options: NOTE_KINDS },
+      { k: 'date', label: 'Date', type: 'date' },
+      { k: 'body', label: 'Details', type: 'textarea', full: 1, tall: 1 },
     ] },
     txn: { coll: 'txns', label: 'Transaction', fields: () => [
       { k: 'date', label: 'Date', type: 'date' },
@@ -367,7 +408,7 @@
       { k: 'currency', label: 'Currency', type: 'select', options: opt(Object.keys(S.settings.fx)) },
       { k: 'note', label: 'Note', full: 1 },
     ] },
-    biz: { coll: 'businesses', label: 'Business', fields: () => [
+    biz: { coll: 'businesses', label: 'Business', fields: (b) => [
       { k: 'name', label: 'Name', req: 1 },
       { k: 'short', label: 'Short name (sidebar)' },
       { k: 'tagline', label: 'One-line description', full: 1 },
@@ -376,6 +417,7 @@
       { k: 'partner', label: 'Partner (if any)' },
       { k: 'share', label: 'My ownership %', type: 'number' },
       { k: 'budget', label: `Budget (${S.settings.baseCurrency})`, type: 'number', help: 'Planned total spend to compare against in Financial Manager.' },
+      ...(isWorkBiz(b) ? [{ k: 'sheet', label: 'Plan sheet (Google Sheets link)', full: 1, help: 'Read live and read-only in Data & models. Kept in your Drive data only.' }] : []),
     ] },
     settings: { label: 'Settings', fields: () => [
       { k: 'dayHours', label: 'Daily work budget (hours)', type: 'number' },
@@ -486,6 +528,8 @@
     if (CLOUD && !Cloud.ready && !S.fin && !S.businesses.length) el.innerHTML = `<div class="page"><div class="card connect"><div class="hero-icon">${ic('cloud')}</div><h3>Loading your workspace from Drive…</h3><p class="muted">This takes a few seconds the first time on a device.</p></div></div>`;
     else if (UI.tab === 'finance') el.innerHTML = `<div class="page">${financeView()}</div>`;
     else el.innerHTML = `<div class="page">${bizView(BIZ(UI.tab))}</div>`;
+    const cb = BIZ(UI.tab);
+    if (cb?.kind === 'job' && cb.sheet && ['overview', 'plan'].includes(UI.sub[cb.id] || 'overview')) setTimeout(() => loadPlan(cb.id), 0);
     el.style.setProperty('--biz', UI.tab === 'finance' ? 'var(--s6)' : bizColor(UI.tab));
     bindDnD();
   }
@@ -502,10 +546,14 @@
   }
 
   function bizView(b) {
-    const sub = UI.sub[b.id] || 'overview';
     const m = metrics(b.id);
     const [hc, hl] = healthLabel(m.health);
-    const counts = { milestones: of('milestones', b.id).length, actions: m.open, decisions: m.pendingDecisions, deps: m.waiting };
+    const work = b.kind === 'job';
+    const counts = { milestones: of('milestones', b.id).length, actions: m.open, decisions: m.pendingDecisions, deps: m.waiting,
+      meetings: work ? meetingsOf(b.id).filter(isUpcoming).length : 0, questions: of('questions', b.id).filter((q) => q.status === 'open').length };
+    const subs = work ? WORK_SUBS : SUBS;
+    const sub = subs.some(([k]) => k === (UI.sub[b.id] || 'overview')) ? (UI.sub[b.id] || 'overview') : 'overview';
+    const nextMeet = work ? meetingsOf(b.id).filter(isUpcoming).pop() : null;
     const spent = spentOn(b.id);
     const nextMsTxt = m.nextMs ? `${esc(m.nextMs.title)} · ${dueText(m.nextMs.due)}` : 'No open milestone';
     return `
@@ -518,18 +566,19 @@
             <span class="pill ${hc}" title="Health score ${m.health}/100">${ic(hc === 'good' ? 'check' : 'alert')} ${hl} · ${m.health}</span>
             <span class="pill">${esc(b.status)}</span>
             ${b.partner ? `<span class="pill">${ic('users')} ${esc(b.partner)} · ${b.share === '' || b.share == null ? 'share to be agreed' : `my share ${b.share}%`}</span>` : ''}
-            <span class="pill">${ic('flag')} Next: ${nextMsTxt}</span>
+            ${work ? `<span class="pill">${ic('clock')} ${nextMeet ? `Next meeting: ${esc(nextMeet.title)} · ${fmtDate(nextMeet.date)}${nextMeet.time ? ' ' + esc(meetTime(nextMeet)) : ''}` : 'No meeting scheduled'}</span>` : `<span class="pill">${ic('flag')} Next: ${nextMsTxt}</span>`}
             ${b.budget ? `<span class="pill ${spent > b.budget ? 'bad' : ''}">${ic('wallet')} ${money(spent, undefined, 1)} / ${money(b.budget, undefined, 1)}</span>` : ''}
           </div>
         </div>
         <div class="hero-actions">
-          <button class="btn" data-act="add" data-type="log">${ic('clock')} Log</button>
+          ${work ? `<button class="btn" data-act="add" data-type="meeting">${ic('users')} Meeting</button>` : `<button class="btn" data-act="add" data-type="log">${ic('clock')} Log</button>`}
           <button class="btn primary" data-act="add" data-type="action">${ic('plus')} Action</button>
           <button class="icon-btn" data-act="edit-biz" title="Edit business">${ic('edit')}</button>
         </div>
       </section>
-      <nav class="subtabs">${SUBS.map(([k, l]) => `<button class="subtab ${sub === k ? 'active' : ''}" data-act="sub" data-id="${k}">${l}${counts[k] ? `<span class="c">${counts[k]}</span>` : ''}</button>`).join('')}</nav>
-      ${({ overview: overviewView, milestones: milestonesView, actions: actionsView, decisions: decisionsView, log: logView, deps: depsView, team: teamView })[sub](b, m)}`;
+      <nav class="subtabs">${subs.map(([k, l]) => `<button class="subtab ${sub === k ? 'active' : ''}" data-act="sub" data-id="${k}">${l}${counts[k] ? `<span class="c">${counts[k]}</span>` : ''}</button>`).join('')}</nav>
+      ${({ overview: work ? workOverview : overviewView, milestones: milestonesView, actions: actionsView, decisions: decisionsView, log: logView, deps: depsView, team: teamView,
+        meetings: meetingsView, questions: questionsView, people: peopleView, knowledge: knowledgeView, plan: planView })[sub](b, m)}`;
   }
 
   function dueText(due, done) {
@@ -761,6 +810,275 @@
           <div class="flex small"><span class="pill">${open.length} open</span>${late.length ? `<span class="pill bad">${late.length} overdue</span>` : ''}<span class="pill good">${acts.length - open.length} done</span></div>
           <div class="list">${open.slice(0, 4).map((a) => actionRow(a)).join('')}</div></div>`;
       }).join('')}</div>` : '<div class="empty"><strong>No people yet</strong>Add partners and trusted individuals, then assign them actions to track their delivery.</div>'}`;
+  }
+
+  /* ---------------- work mode (a business of kind "job"): meetings, people & access, questions, knowledge, plan sheet ---------------- */
+  const WORK_SUBS = [['overview', 'Overview'], ['meetings', 'Meetings'], ['actions', 'Actions'], ['decisions', 'Decisions'], ['questions', 'Questions'], ['people', 'People & access'], ['knowledge', 'Knowledge'], ['plan', 'Data & models'], ['log', 'Log']];
+  const ACC = [['docs', 'Docs ready'], ['sent', 'Request sent'], ['accessId', 'Access ID'], ['workstation', 'Workstation'], ['laptop', 'Laptop'], ['internet', 'Internet']];
+  const ACC_ST = { '': ['na', 'Not tracked'], todo: ['todo', 'To do'], waiting: ['wait', 'Waiting on others'], done: ['done', 'Done'] };
+  const ACC_NEXT = { '': 'todo', todo: 'waiting', waiting: 'done', done: '' };
+  const NOTE_KINDS = [['context', 'Context'], ['usecase', 'Use cases'], ['system', 'Systems & data'], ['idea', 'Ideas · extra mile']];
+  const nowStamp = () => { const d = new Date(); return isoOf(d) + 'T' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  const isUpcoming = (m) => m.time ? (m.date || '') + 'T' + m.time >= nowStamp() : (m.date || '') > todayISO();
+  const meetingsOf = (biz) => of('meetings', biz).sort((a, b) => ((b.date || '') + (b.time || '')).localeCompare((a.date || '') + (a.time || '')));
+  const meetTime = (m) => m.time ? m.time + (m.end ? '–' + m.end : '') : '';
+  const personName = (id) => S.people.find((p) => p.id === id)?.name || '';
+  const meetingWho = (m) => [...(m.attendees || []).map(personName).filter(Boolean), ...String(m.guests || '').split(',').map((s) => s.trim()).filter(Boolean)];
+  const lastMet = (p) => S.meetings.filter((m) => (m.attendees || []).includes(p.id) && !isUpcoming(m)).map((m) => m.date).sort().pop();
+  const qPill = (s) => `<span class="pill ${s === 'open' ? 'warn' : s === 'answered' ? 'good' : ''}">${esc({ open: 'Open', answered: 'Answered', dropped: 'Dropped' }[s] || s)}</span>`;
+  function accStats(biz) {
+    let tracked = 0, done = 0, waiting = 0;
+    of('people', biz).filter((p) => p.side === 'team').forEach((p) => ACC.forEach(([k]) => { const v = p['acc_' + k] || ''; if (v) tracked++; if (v === 'done') done++; if (v === 'waiting') waiting++; }));
+    return { tracked, done, waiting };
+  }
+
+  function accMatrix(biz) {
+    const team = of('people', biz).filter((p) => p.side === 'team' && ACC.some(([k]) => p['acc_' + k]));
+    if (!team.length) return '<div class="muted small">No access steps tracked yet. Set them when you add or edit a team member.</div>';
+    return `<div class="table-wrap"><table class="tbl acc"><thead><tr><th>Person</th>${ACC.map(([, l]) => `<th class="c">${l}</th>`).join('')}</tr></thead><tbody>
+      ${team.map((p) => `<tr><td><b>${esc(p.name)}</b><div class="small muted">${esc([p.role, p.squad].filter(Boolean).join(' · '))}</div></td>
+        ${ACC.map(([k, l]) => { const v = p['acc_' + k] || ''; const [c, tip] = ACC_ST[v] || ACC_ST['']; return `<td class="c"><button class="acc-dot ${c}" data-act="acc" data-id="${p.id}" data-k="${k}" title="${esc(l)}: ${tip}. Click to change." aria-label="${esc(p.name)} ${esc(l)}: ${tip}">${v === 'done' ? ic('check') : v === 'waiting' ? ic('clock') : v === 'todo' ? '' : '–'}</button></td>`; }).join('')}</tr>`).join('')}
+      </tbody></table></div>
+      <div class="acc-legend small muted"><span><i class="acc-dot todo"></i>To do</span><span><i class="acc-dot wait"></i>Waiting on others</span><span><i class="acc-dot done"></i>Done</span><span><i class="acc-dot na"></i>Not tracked</span><span>Click a dot to move it on.</span></div>`;
+  }
+
+  function meetingMini(m) {
+    const d = new Date(m.date + 'T12:00:00');
+    const n = S.actions.filter((a) => a.meetingId === m.id).length;
+    return `<div class="row meet-mini ${isUpcoming(m) ? 'up' : ''}" data-act="sub" data-id="meetings"><div class="mdate"><b>${d.getDate()}</b><span>${d.toLocaleDateString('en-GB', { month: 'short' })}</span></div>
+      <div class="grow"><div class="title">${esc(m.title)}</div><div class="meta">${m.time ? `<span>${esc(meetTime(m))}</span>` : ''}<span>${esc(meetingWho(m).join(', '))}</span>${n ? `<span>${n} action${n === 1 ? '' : 's'}</span>` : ''}</div></div>
+      ${isUpcoming(m) ? '<span class="pill info">Upcoming</span>' : ''}</div>`;
+  }
+
+  function workOverview(b, m) {
+    const t = todayISO(), meets = meetingsOf(b.id), up = meets.filter(isUpcoming).reverse(), past = meets.filter((x) => !isUpcoming(x));
+    const qs = of('questions', b.id), openQ = qs.filter((q) => q.status === 'open');
+    const acc = accStats(b.id), po = planOpen(b.id);
+    const withOthers = of('actions', b.id).filter((a) => !isDone(a) && a.owner && a.owner !== 'Me');
+    const byOwner = {}; withOthers.forEach((a) => (byOwner[a.owner] = byOwner[a.owner] || []).push(a));
+    const next = nextActions(b.id, 8).filter((a) => a.owner === 'Me' || !a.owner);
+    const nx = up[0];
+    return `
+      <div class="grid kpis">
+        ${kpi('Open actions', m.open, `${m.overdue} overdue · ${m.blocked} blocked`, m.overdue ? 'alert' : m.blocked ? 'warnv' : '')}
+        ${kpi('Next meeting', nx ? fmtDate(nx.date) + (nx.time ? ` <small>${esc(meetTime(nx))}</small>` : '') : '—', nx ? esc(nx.title) : 'none scheduled')}
+        ${kpi('Meetings held', past.length, `${past.filter((x) => x.date > addDays(t, -7)).length} in the last 7 days`)}
+        ${kpi('Open questions', openQ.length, `${qs.filter((q) => q.status === 'answered').length} answered`, openQ.length ? 'warnv' : '')}
+        ${kpi('Team access', acc.tracked ? Math.round(100 * acc.done / acc.tracked) + '%' : '—', acc.tracked ? `${acc.done}/${acc.tracked} steps done · ${acc.waiting} waiting` : 'not tracked yet', acc.waiting ? 'warnv' : '')}
+        ${kpi('Plan open items', po ? po.open : '—', po ? `${po.high} high priority · from the plan sheet` : b.sheet ? 'open Data & models to read it' : 'no plan sheet linked', po && po.high ? 'warnv' : '')}
+      </div>
+      <div class="grid two-col mt">
+        <div class="stack">
+          <div class="card">
+            <div class="card-head"><h3>My next actions</h3><span class="sub">unblocked · by urgency & priority</span></div>
+            <div class="list">${next.length ? next.map((a) => actionRow(a)).join('') : '<div class="empty"><strong>Nothing actionable</strong>Add an action or unblock one.</div>'}</div>
+            <form class="quick mt" data-form="quick-action"><input class="input" name="title" placeholder="Quick add a next step and press Enter…" autocomplete="off"><button class="btn primary">${ic('plus')}</button></form>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Meetings</h3><button class="btn sm ghost" data-act="sub" data-id="meetings">All minutes</button></div>
+            <div class="list">${[...up, ...past.slice(0, 5)].map(meetingMini).join('') || '<div class="muted small">No meetings logged yet.</div>'}</div>
+          </div>
+        </div>
+        <div class="stack">
+          <div class="card"><div class="card-head"><h3>Access & onboarding</h3><button class="btn sm ghost" data-act="sub" data-id="people">People</button></div>${accMatrix(b.id)}</div>
+          <div class="card"><div class="card-head"><h3>Open questions</h3><button class="btn sm ghost" data-act="add" data-type="question">${ic('plus')} Question</button></div>
+            <div class="list">${openQ.length ? openQ.map((q) => `<div class="row"><span class="qmark">?</span><div class="grow"><div class="title">${esc(q.title)}</div><div class="meta">${q.askTo ? `<span>ask ${esc(q.askTo)}</span>` : ''}<span>raised ${fmtDate(q.raised)}</span></div></div><div class="row-actions"><button class="icon-btn" data-act="edit" data-type="question" data-id="${q.id}" aria-label="Edit">${ic('edit')}</button></div></div>`).join('') : '<div class="muted small">No open questions.</div>'}</div></div>
+          <div class="card"><div class="card-head"><h3>With others</h3><span class="sub">open actions owned by someone else</span></div>
+            <div class="list">${Object.keys(byOwner).length ? Object.entries(byOwner).map(([o, as]) => `<div class="owner-grp"><div class="owner-h"><span class="avatar">${initials(o)}</span><b>${esc(o)}</b><span class="pill">${as.length}</span></div>${as.map((a) => actionRow(a)).join('')}</div>`).join('') : '<div class="muted small">Nothing delegated.</div>'}</div></div>
+        </div>
+      </div>`;
+  }
+
+  function meetingCard(m) {
+    const acts = S.actions.filter((a) => a.meetingId === m.id), decs = S.decisions.filter((d) => d.meetingId === m.id), qs = S.questions.filter((q) => q.meetingId === m.id);
+    const who = meetingWho(m), d = new Date(m.date + 'T12:00:00');
+    return `<div class="card meet ${isUpcoming(m) ? 'up' : ''}">
+      <div class="mdate big"><b>${d.getDate()}</b><span>${d.toLocaleDateString('en-GB', { month: 'short' })}</span><small>${d.toLocaleDateString('en-GB', { weekday: 'short' })}</small></div>
+      <div class="meet-body">
+        <div class="flex"><span class="mtitle">${esc(m.title)}</span>${isUpcoming(m) ? '<span class="pill info">Upcoming</span>' : ''}<span class="spacer"></span>
+          <span class="row-actions"><button class="icon-btn" data-act="edit" data-type="meeting" data-id="${m.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="meeting" data-id="${m.id}" aria-label="Delete">${ic('trash')}</button></span></div>
+        <div class="meta">${m.time ? `<span>${ic('clock')} ${esc(meetTime(m))}</span>` : ''}${m.place ? `<span>${esc(m.place)}</span>` : ''}${m.kind ? `<span class="pill">${esc(m.kind)}</span>` : ''}</div>
+        ${who.length ? `<div class="who">${who.map((n) => `<span class="person-chip"><span class="avatar">${initials(n)}</span>${esc(n)}</span>`).join('')}</div>` : ''}
+        ${m.notes ? `<div class="minutes">${esc(m.notes)}</div>` : ''}
+        ${decs.length ? `<div class="msec"><h5>Decisions</h5>${decs.map((x) => `<div class="mline"><span class="pill ${x.status === 'decided' ? 'good' : 'warn'}">${esc(x.status)}</span><span class="grow"><b>${esc(x.title)}</b>${x.decision ? ` · ${esc(x.decision)}` : ''}</span><button class="icon-btn" data-act="edit" data-type="decision" data-id="${x.id}" aria-label="Edit">${ic('edit')}</button></div>`).join('')}</div>` : ''}
+        ${acts.length ? `<div class="msec"><h5>Actions</h5><div class="list">${acts.map((a) => actionRow(a)).join('')}</div></div>` : ''}
+        ${qs.length ? `<div class="msec"><h5>Questions</h5>${qs.map((q) => `<div class="mline">${qPill(q.status)}<span class="grow">${esc(q.title)}${q.answer ? ` · <b>${esc(q.answer)}</b>` : ''}</span><button class="icon-btn" data-act="edit" data-type="question" data-id="${q.id}" aria-label="Edit">${ic('edit')}</button></div>`).join('')}</div>` : ''}
+        <div class="meet-add"><button class="btn sm ghost" data-act="add" data-type="action" data-meeting="${m.id}">${ic('plus')} Action</button><button class="btn sm ghost" data-act="add" data-type="decision" data-meeting="${m.id}">${ic('plus')} Decision</button><button class="btn sm ghost" data-act="add" data-type="question" data-meeting="${m.id}">${ic('plus')} Question</button></div>
+      </div></div>`;
+  }
+
+  function meetingsView(b) {
+    const ms = meetingsOf(b.id), up = ms.filter(isUpcoming).reverse(), past = ms.filter((x) => !isUpcoming(x));
+    return `<div class="section-head"><h3>Meetings & minutes</h3><div class="tools"><button class="btn primary" data-act="add" data-type="meeting">${ic('plus')} Meeting</button></div></div>
+      ${up.length ? `<h4 class="grp">Upcoming</h4><div class="mlist">${up.map(meetingCard).join('')}</div>` : ''}
+      ${past.length ? `<h4 class="grp">Held</h4><div class="mlist">${past.map(meetingCard).join('')}</div>` : ''}
+      ${ms.length ? '' : '<div class="empty"><strong>No meetings yet</strong>Log each meeting with date, time, attendees and minutes, then add its actions, decisions and questions.</div>'}`;
+  }
+
+  function questionsView(b) {
+    const qs = of('questions', b.id).sort((x, y) => (x.status !== 'open') - (y.status !== 'open') || (y.raised || '').localeCompare(x.raised || ''));
+    return `<div class="section-head"><h3>Open questions</h3><div class="tools"><button class="btn primary" data-act="add" data-type="question">${ic('plus')} Question</button></div></div>
+      ${qs.length ? `<div class="card"><div class="list">${qs.map((q) => { const mt = S.meetings.find((x) => x.id === q.meetingId); return `<div class="row" style="${q.status !== 'open' ? 'opacity:.7' : ''}">${qPill(q.status)}
+        <div class="grow"><div class="title">${esc(q.title)}</div><div class="meta">${q.askTo ? `<span>ask ${esc(q.askTo)}</span>` : ''}<span>raised ${fmtDate(q.raised)}</span>${mt ? `<span>from ${esc(mt.title)}</span>` : ''}${q.answeredOn ? `<span>answered ${fmtDate(q.answeredOn)}</span>` : ''}</div>
+        ${q.answer ? `<div class="answer">${esc(q.answer)}</div>` : ''}</div>
+        <div class="row-actions"><button class="icon-btn" data-act="edit" data-type="question" data-id="${q.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="question" data-id="${q.id}" aria-label="Delete">${ic('trash')}</button></div></div>`; }).join('')}</div></div>`
+        : '<div class="empty"><strong>No questions</strong>Track what you still need to find out, and who can answer it.</div>'}
+      ${b.sheet ? '<p class="small muted mt">The plan sheet\'s own open items are in Data & models → Open items.</p>' : ''}`;
+  }
+
+  function peopleView(b) {
+    const ps = of('people', b.id).sort((x, y) => (x.side === 'team' ? 0 : 1) - (y.side === 'team' ? 0 : 1));
+    const sideL = { team: 'Our team', client: 'Client', other: 'Other' };
+    return `<div class="section-head"><h3>People & access</h3><div class="tools"><button class="btn" data-act="add" data-type="person" data-side="team">${ic('plus')} Team member</button><button class="btn primary" data-act="add" data-type="person" data-side="client">${ic('plus')} Stakeholder</button></div></div>
+      <div class="card"><div class="card-head"><h3>Access & onboarding</h3><span class="sub">per team member</span></div>${accMatrix(b.id)}</div>
+      <div class="card mt"><div class="card-head"><h3>Directory</h3><span class="sub">${ps.length} people</span></div>
+        <div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Side</th><th>Role</th><th>Squad / org</th><th class="r">Open actions</th><th>Last met</th><th></th></tr></thead><tbody>
+        ${ps.length ? ps.map((p) => { const open = S.actions.filter((a) => a.biz === b.id && a.owner === p.name && !isDone(a)).length; const lm = lastMet(p); return `<tr>
+          <td><div class="flex"><span class="avatar">${initials(p.name)}</span><div><b>${esc(p.name)}</b>${p.notes ? `<div class="small muted">${esc(p.notes)}</div>` : ''}</div></div></td>
+          <td><span class="pill ${p.side === 'team' ? 'info' : ''}">${esc(sideL[p.side] || '—')}</span></td><td>${esc(p.role || '')}</td><td>${esc([p.squad, p.org].filter(Boolean).join(' · '))}</td>
+          <td class="r num">${open || ''}</td><td class="num">${lm ? fmtDate(lm) : ''}</td>
+          <td class="r" style="white-space:nowrap"><span class="row-actions"><button class="icon-btn" data-act="edit" data-type="person" data-id="${p.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="person" data-id="${p.id}" aria-label="Delete">${ic('trash')}</button></span></td></tr>`; }).join('') : '<tr><td colspan="7" class="muted">No people yet.</td></tr>'}
+        </tbody></table></div></div>`;
+  }
+
+  function knowledgeView(b) {
+    const ns = of('notes', b.id);
+    return `<div class="section-head"><h3>Knowledge</h3><div class="tools"><button class="btn primary" data-act="add" data-type="note">${ic('plus')} Note</button></div></div>
+      ${ns.length ? NOTE_KINDS.map(([k, l]) => { const list = ns.filter((n) => (n.kind || 'context') === k).sort((x, y) => (y.date || '').localeCompare(x.date || '')); return list.length ? `<h4 class="grp">${l}</h4><div class="kgrid">${list.map((n) => `<div class="card note ${k}">
+          <div class="flex"><span class="mtitle">${esc(n.title)}</span><span class="spacer"></span><span class="row-actions"><button class="icon-btn" data-act="edit" data-type="note" data-id="${n.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="note" data-id="${n.id}" aria-label="Delete">${ic('trash')}</button></span></div>
+          <div class="minutes">${esc(n.body || '')}</div>${n.date ? `<div class="small muted">${fmtDate(n.date)}</div>` : ''}</div>`).join('')}</div>` : ''; }).join('')
+        : '<div class="empty"><strong>No notes yet</strong>Keep context, use cases, systems and ideas here.</div>'}`;
+  }
+
+  /* ---- plan sheet (read-only, live from Google Sheets through the connector) ---- */
+  function planState(biz) {
+    UI.plans = UI.plans || {};
+    if (!UI.plans[biz]) UI.plans[biz] = { data: readJSON(KEY + '.plan.' + biz) };
+    return UI.plans[biz];
+  }
+  async function loadPlan(biz, force) {
+    const P = planState(biz);
+    if (P.loading || (P.tried && !force)) return;
+    if (!CLOUD || !Cloud.session) { P.error = 'The plan sheet is read through the Drive connection. Sign in to read it.'; return; }
+    P.loading = true; P.tried = true; P.error = '';
+    if (UI.tab === biz) renderContent();
+    try { const d = await api('plan', { biz }); P.data = d; try { localStorage.setItem(KEY + '.plan.' + biz, JSON.stringify(d)); } catch (e) { /* too big for the local copy: keep it in memory */ } }
+    catch (e) { P.error = e.message; }
+    finally { P.loading = false; if (UI.tab === biz) renderContent(); }
+  }
+  const planSheet = (D, re) => (D?.sheets || []).find((s) => re.test(s.title));
+  function tableAt(values, first) {
+    const r = (values || []).findIndex((row) => String(row[0] || '').trim().toLowerCase() === first.toLowerCase());
+    if (r < 0) return null;
+    const head = values[r].map((h) => String(h).trim()), rows = [];
+    for (let i = r + 1; i < values.length; i++) {
+      const row = values[i] || [];
+      if (!row.some((v) => String(v).trim())) break;
+      rows.push(Object.fromEntries(head.map((h, j) => [h, String(row[j] ?? '').trim()])));
+    }
+    return { head, rows };
+  }
+  function countBlocks(values) {
+    const out = [];
+    (values || []).forEach((row, r) => row.forEach((v, c) => {
+      if (String(row[c + 1] || '').trim() !== 'Count' || !String(v).trim()) return;
+      const items = [];
+      for (let i = r + 1; i < values.length; i++) {
+        const lab = String((values[i] || [])[c] || '').trim(), n = String((values[i] || [])[c + 1] ?? '').replace(/,/g, '').trim();
+        if (!lab || n === '' || isNaN(+n)) break;
+        items.push([lab, +n]);
+      }
+      if (items.length) out.push({ title: String(v).trim(), items });
+    }));
+    return out;
+  }
+  const cellRight = (values, label) => { for (const row of values || []) { const i = row.findIndex((v) => String(v).trim() === label); if (i >= 0) return row.slice(i + 1).find((v) => String(v).trim()) || ''; } return ''; };
+  const isClosed = (s) => /^(answered|closed|done|resolved|dropped)$/i.test(s || '');
+  function planOpen(biz) {
+    const D = planState(biz).data; if (!D?.sheets) return null;
+    const t = tableAt(planSheet(D, /open.?items/i)?.values, 'ID'); if (!t) return null;
+    const open = t.rows.filter((r) => !isClosed(r.Status));
+    return { open: open.length, high: open.filter((r) => /high/i.test(r.Priority || '')).length, total: t.rows.length };
+  }
+  const stPill = (s) => { const c = /^(answered|done|validated|built|deployed|mapped|closed|resolved)$/i.test(s) ? 'good' : /block/i.test(s) ? 'bad' : /progress|discovery|requested|defined/i.test(s) ? 'info' : /^open$/i.test(s) ? 'warn' : ''; return s ? `<span class="pill ${c}">${esc(s)}</span>` : ''; };
+  const mTags = (s) => esc(s).replace(/\bM\d\d\b/g, (x) => `<span class="mtag">${x}</span>`);
+  const PLAN_SUBS = [['summary', 'Summary'], ['models', 'Models'], ['flow', 'Decision flow'], ['open', 'Open items'], ['tabs', 'All tabs']];
+
+  function planView(b) {
+    const P = planState(b.id), D = P.data;
+    const head = `<div class="section-head"><h3>${D?.name ? esc(D.name) : 'Data & models plan'}</h3><div class="tools">
+      ${D?.url ? `<a class="btn" href="${esc(D.url)}" target="_blank" rel="noopener">${ic('link')} Open in Sheets</a>` : ''}
+      ${b.sheet ? `<button class="btn" data-act="plan-refresh" ${P.loading ? 'disabled' : ''}>${ic('refresh')} ${P.loading ? 'Reading…' : 'Refresh'}</button>` : ''}</div></div>`;
+    if (!b.sheet || D?.linked === false) return head + `<div class="card connect"><div class="hero-icon">${ic('link')}</div><h3>Link a plan sheet</h3><p class="muted">Edit this business and paste the Google Sheet link in "Plan sheet". It is read live and read-only: the app never changes it.</p><button class="btn primary" data-act="edit-biz">${ic('edit')} Edit business</button></div>`;
+    if (!D?.sheets) return head + (P.error ? `<div class="card connect"><div class="hero-icon">${ic('alert')}</div><h3>Could not read the plan sheet</h3><p class="muted">${esc(P.error)}</p></div>` : `<div class="card connect"><div class="hero-icon">${ic('cloud')}</div><h3>Reading the plan sheet…</h3></div>`);
+    const sub = UI.planSub || 'summary';
+    const body = ({ summary: planSummary, models: planModels, flow: planFlow, open: planOpenItems, tabs: planTabs })[sub](D);
+    return head + `<div class="plan-bar"><nav class="seg">${PLAN_SUBS.map(([k, l]) => `<button class="${sub === k ? 'on' : ''}" data-act="plan-sub" data-id="${k}">${l}</button>`).join('')}</nav>
+      <span class="small muted">${P.error ? `<span style="color:var(--bad)">${esc(P.error)}</span> · showing the last copy · ` : ''}read ${relTime(D.readAt)} · read-only, edit in Sheets</span></div>${body}`;
+  }
+
+  function planSummary(D) {
+    const v = planSheet(D, /^summary/i)?.values;
+    if (!v) return '<div class="empty">This sheet has no Summary tab.</div>';
+    const blocks = countBlocks(v), find = (re) => { for (const bl of blocks) { const it = bl.items.find(([l]) => re.test(l)); if (it) return it[1]; } return null; };
+    const po = (() => { const t = tableAt(planSheet(D, /open.?items/i)?.values, 'ID'); return t ? t.rows.filter((r) => !isClosed(r.Status)) : null; })();
+    const raw = find(/^total raw fields/i), mapped = find(/^physical mapping filled/i), days = cellRight(v, 'Calendar days remaining');
+    const tiles = [
+      ['Deadline', cellRight(v, 'Delivery deadline') || '—', days === '' ? '' : +days < 0 ? `${-days} days past` : `${days} days left`, days !== '' && +days < 0 ? 'warnv' : ''],
+      ['Raw fields requested', raw ?? '—', mapped != null && raw ? `${mapped} mapped to tables (${Math.round(100 * mapped / raw)}%)` : '', mapped === 0 ? 'warnv' : ''],
+      ['Features', find(/^total catalog rows/i) ?? '—', (() => { const p0 = find(/^tier p0$/i); return p0 != null ? `${p0} in tier P0` : ''; })(), ''],
+      ['Models', find(/^models in catalog/i) ?? '—', (() => { const p = [find(/^phase p0/i), find(/^phase p1$/i), find(/^phase p2$/i)]; return p.every((x) => x != null) ? `P0 ${p[0]} · P1 ${p[1]} · P2 ${p[2]}` : ''; })(), ''],
+      ['Open items', po ? po.length : find(/^open items total/i) ?? '—', po ? `${po.filter((r) => /high/i.test(r.Priority)).length} high priority open` : '', po && po.length ? 'warnv' : ''],
+    ];
+    return `<div class="grid kpis five">${tiles.map(([l, val, h, c]) => kpi(l, esc(String(val)), esc(h), c)).join('')}</div>
+      <div class="bgrid mt">${blocks.map((bl) => { const top = /^total/i.test(bl.items[0][0]) ? bl.items[0][1] : Math.max(1, ...bl.items.map((x) => x[1])); return `<div class="card"><div class="card-head"><h3>${esc(bl.title)}</h3></div>
+        ${bl.items.map(([l, n]) => `<div class="brow"><span class="bl">${esc(l)}</span><span class="bar"><i style="width:${top ? Math.min(100, 100 * n / top) : 0}%"></i></span><span class="num">${n.toLocaleString('en-US')}</span></div>`).join('')}</div>`; }).join('')}</div>`;
+  }
+
+  function planModels(D) {
+    const t = tableAt(planSheet(D, /model.?catalog/i)?.values, 'Model ID');
+    if (!t) return '<div class="empty">No Model_Catalog table found (header "Model ID").</div>';
+    const ph = {}; t.rows.forEach((r) => { const k = (r.Phase || '?').slice(0, 2).toUpperCase(); ph[k] = (ph[k] || 0) + 1; });
+    const st = {}; t.rows.forEach((r) => { st[r.Status || '—'] = (st[r.Status || '—'] || 0) + 1; });
+    return `<div class="flex wrap mb"><span class="small muted">${t.rows.length} models ·</span>${Object.entries(ph).sort().map(([k, n]) => `<span class="pill phase ${k.toLowerCase()}">${esc(k)} · ${n}</span>`).join('')}<span class="spacer"></span>${Object.entries(st).map(([k, n]) => `${stPill(k)}<span class="small muted">${n}</span>`).join(' ')}</div>
+      <div class="card"><div class="table-wrap"><table class="tbl models"><thead><tr><th>ID</th><th>Model</th><th>Engine stage</th><th>Phase</th><th>Serving</th><th>Owner</th><th>Status</th></tr></thead><tbody>
+      ${t.rows.map((r) => `<tr><td><span class="mtag">${esc(r['Model ID'])}</span></td><td><b>${esc(r.Model)}</b><div class="small muted">${esc(r.Purpose || '')}</div>${r.Approach ? `<div class="small">${esc(r.Approach)}</div>` : ''}</td>
+        <td>${esc(r['Decision-engine stage'] || '')}</td><td><span class="pill phase ${(r.Phase || '').slice(0, 2).toLowerCase()}">${esc(r.Phase || '')}</span></td><td class="small">${esc(r['Serving mode'] || '')}</td><td>${esc(r.Owner || '')}</td><td>${stPill(r.Status || '')}</td></tr>`).join('')}
+      </tbody></table></div></div>`;
+  }
+
+  function planFlow(D) {
+    const t = tableAt(planSheet(D, /decision.?flow/i)?.values, 'Step');
+    if (!t) return '<div class="empty">No Decision_Flow table found (header "Step").</div>';
+    return `<div class="flow">${t.rows.map((r) => `<div class="card fstep"><div class="fnum">${esc(r.Step)}</div><div class="grow">
+        <div class="mtitle">${esc(r.Stage || '')}</div><div class="small">${esc(r['What happens'] || '')}</div>
+        <div class="fmeta">${r['Models / inputs'] ? `<span><b>Uses</b> ${mTags(r['Models / inputs'])}</span>` : ''}${r.Output ? `<span><b>Output</b> ${esc(r.Output)}</span>` : ''}${r['Fallback if not ready'] ? `<span><b>Fallback</b> ${esc(r['Fallback if not ready'])}</span>` : ''}</div></div></div>`).join('')}</div>`;
+  }
+
+  function planOpenItems(D) {
+    const t = tableAt(planSheet(D, /open.?items/i)?.values, 'ID');
+    if (!t) return '<div class="empty">No Open_Items table found (header "ID").</div>';
+    const f = UI.planF = UI.planF || { status: '', priority: '', from: '' };
+    const uniq = (k) => [...new Set(t.rows.map((r) => r[k]).filter(Boolean))].sort();
+    const fromOf = (r) => String(r['Needed from'] || '').split('/').map((s) => s.trim()).filter(Boolean);
+    const froms = [...new Set(t.rows.flatMap(fromOf))].sort();
+    const rows = t.rows.filter((r) => (!f.status || r.Status === f.status) && (!f.priority || r.Priority === f.priority) && (!f.from || fromOf(r).includes(f.from)));
+    const sel = (k, label, list) => `<select class="input" data-plan="${k}"><option value="">${label}</option>${list.map((x) => `<option ${f[k] === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+    return `<div class="flex wrap mb">${sel('status', 'All statuses', uniq('Status'))}${sel('priority', 'All priorities', uniq('Priority'))}${sel('from', 'Needed from: anyone', froms)}<span class="spacer"></span><span class="small muted">${rows.length} of ${t.rows.length}</span></div>
+      <div class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th>ID</th><th>Question</th><th>Needed from</th><th>Priority</th><th>Status</th><th>Answer / decision</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td class="num"><b>${esc(r.ID)}</b><div class="small muted">${esc(r.Topic || '')}</div></td><td>${esc(r.Question || '')}${r['Why it matters'] ? `<div class="small muted">${esc(r['Why it matters'])}</div>` : ''}</td>
+        <td class="small">${esc(r['Needed from'] || '')}</td><td><span class="pill ${/high/i.test(r.Priority) ? 'bad' : /medium/i.test(r.Priority) ? 'warn' : ''}">${esc(r.Priority || '')}</span></td><td>${stPill(r.Status || '')}</td>
+        <td class="small">${esc(r['Answer / decision'] || '')}${r['Date answered'] ? `<div class="muted">${esc(r['Date answered'])}</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Nothing matches.</td></tr>'}
+      </tbody></table></div></div>`;
+  }
+
+  function planTabs(D) {
+    const titles = D.sheets.map((s) => s.title), cur = titles.includes(UI.planTab) ? UI.planTab : titles[0];
+    const s = D.sheets.find((x) => x.title === cur);
+    const rows = (s?.values || []).filter((r) => r.some((v) => String(v).trim())).slice(0, 400);
+    const w = Math.max(1, ...rows.map((r) => { let n = r.length; while (n && !String(r[n - 1]).trim()) n--; return n; }));
+    return `<div class="flex wrap mb"><select class="input" data-plan="tab">${titles.map((x) => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><span class="small muted">${rows.length} rows with data · values as displayed in Sheets</span></div>
+      <div class="card"><div class="table-wrap raw"><table class="tbl"><tbody>${rows.map((r) => `<tr>${Array.from({ length: w }, (_, j) => `<td>${esc(r[j] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
   }
 
   /* ---------------- charts ---------------- */
@@ -1205,9 +1523,9 @@
     const fieldHtml = (fd) => {
       const val = v[fd.k];
       let ctl;
-      if (fd.type === 'textarea') ctl = `<textarea class="input" name="${fd.k}">${esc(val)}</textarea>`;
+      if (fd.type === 'textarea') ctl = `<textarea class="input${fd.tall ? ' tall' : ''}" name="${fd.k}">${esc(val)}</textarea>`;
       else if (fd.type === 'select') ctl = `<select class="input" name="${fd.k}">${fd.options.map(([o, l]) => `<option value="${esc(o)}" ${String(val) === String(o) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-      else if (fd.type === 'multi') ctl = fd.options.length ? `<div class="multi">${fd.options.map(([o, l]) => `<label><input type="checkbox" name="${fd.k}" value="${esc(o)}" ${(val || []).includes(o) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>` : '<div class="small muted">No other actions in this business yet.</div>';
+      else if (fd.type === 'multi') ctl = fd.options.length ? `<div class="multi">${fd.options.map(([o, l]) => `<label><input type="checkbox" name="${fd.k}" value="${esc(o)}" ${(val || []).includes(o) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>` : `<div class="small muted">${esc(fd.empty || 'No other actions in this business yet.')}</div>`;
       else ctl = `<input class="input" name="${fd.k}" type="${fd.type || 'text'}" value="${esc(val)}" ${fd.type === 'number' ? 'step="any"' : ''} ${fd.list ? `list="dl-${fd.k}"` : ''} autocomplete="off">${fd.list ? `<datalist id="dl-${fd.k}">${fd.list.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}`;
       return `<div class="field ${fd.full ? 'full' : ''}"><label>${esc(fd.label)}${fd.req ? ' *' : ''}</label>${ctl}${fd.help ? `<div class="help">${esc(fd.help)}</div>` : ''}</div>`;
     };
@@ -1246,6 +1564,10 @@
       log: { date: t, minutes: 30 },
       dep: { type: 'external', status: 'waiting', expected: addDays(t, 14) },
       risk: { likelihood: 3, impact: 3, status: 'open', owner: 'Me' },
+      meeting: { date: t, kind: 'Meeting', attendees: of('people', biz).filter((p) => p.name === 'Me').map((p) => p.id) },
+      question: { status: 'open', raised: t },
+      note: { kind: 'context', date: t },
+      person: isWorkBiz(biz) ? { side: 'client' } : {},
       txn: { date: t, biz, type: 'expense', currency: 'EGP' },
     })[type] || {};
   }
@@ -1257,7 +1579,7 @@
       return commit('', 'Settings updated');
     }
     const sc = SCHEMA[type];
-    if (type === 'biz') { Object.assign(item, data); return commit(item.id, `Business details updated`); }
+    if (type === 'biz') { const was = item.sheet; Object.assign(item, data); if (was !== item.sheet && UI.plans?.[item.id]) { UI.plans[item.id] = { data: null }; localStorage.removeItem(KEY + '.plan.' + item.id); } return commit(item.id, `Business details updated`); }
     if (item) {
       const wasDone = item.status;
       Object.assign(item, data);
@@ -1297,7 +1619,16 @@
       case 'collapse': UI.collapsed = !UI.collapsed; localStorage.setItem(KEY + '.sb', UI.collapsed ? '1' : '0'); render(); break;
       case 'tab': $('.app').classList.remove('sb-open'); UI.tab = id; UI.filter = { owner: '', milestone: '' }; localStorage.setItem(KEY + '.tab', id); render(); $('#content').scrollTop = 0; break;
       case 'sub': UI.sub[UI.tab] = id; renderContent(); $('.subtab.active')?.scrollIntoView({ block: 'nearest', inline: 'center' }); break;
-      case 'add': openForm(type, null, t.dataset.ms ? { milestoneId: t.dataset.ms } : {}); break;
+      case 'add': { const d = {}; if (t.dataset.ms) d.milestoneId = t.dataset.ms; if (t.dataset.meeting) d.meetingId = t.dataset.meeting; if (t.dataset.side) d.side = t.dataset.side; openForm(type, null, d); break; }
+      case 'acc': {
+        const p = S.people.find((x) => x.id === id); if (!p) break;
+        const k = t.dataset.k, v = ACC_NEXT[p['acc_' + k] || ''];
+        p['acc_' + k] = v;
+        commit(p.biz, `Access · ${p.name} · ${(ACC.find((x) => x[0] === k) || [k, k])[1]}: ${ACC_ST[v][1]}`);
+        break;
+      }
+      case 'plan-sub': UI.planSub = id; renderContent(); break;
+      case 'plan-refresh': loadPlan(UI.tab, true); break;
       case 'edit': { const item = S[SCHEMA[type].coll].find((x) => x.id === id); if (item) openForm(type, item); break; }
       case 'edit-biz': openForm('biz', BIZ(UI.tab)); break;
       case 'settings': $('.app').classList.remove('sb-open'); openForm('settings'); break;
@@ -1309,6 +1640,8 @@
         arr.splice(i, 1);
         if (type === 'milestone') S.actions.forEach((a) => { if (a.milestoneId === id) a.milestoneId = ''; });
         if (type === 'action') S.actions.forEach((a) => { a.deps = (a.deps || []).filter((d) => d !== id); });
+        if (type === 'meeting') ['actions', 'decisions', 'questions'].forEach((c) => S[c].forEach((x) => { if (x.meetingId === id) x.meetingId = ''; }));
+        if (type === 'person') S.meetings.forEach((x) => { x.attendees = (x.attendees || []).filter((a) => a !== id); });
         closeModal();
         commit(rec.biz, `${sc.label} deleted: “${rec.title || rec.text || rec.name || rec.category}”`);
         toast(`${sc.label} deleted`, false, () => { S = JSON.parse(snap); save(); render(); });
@@ -1355,6 +1688,7 @@
     const t = e.target;
     if (t.dataset.filter) { UI.filter[t.dataset.filter] = t.value; renderContent(); }
     if (t.dataset.fin) { UI.fin[t.dataset.fin] = t.value; renderContent(); }
+    if (t.dataset.plan) { if (t.dataset.plan === 'tab') UI.planTab = t.value; else { UI.planF = UI.planF || {}; UI.planF[t.dataset.plan] = t.value; } renderContent(); }
     if (t.dataset.ftx && t.dataset.ftx !== 'q') { UI.ftx[t.dataset.ftx] = t.value; if (t.dataset.ftx === 'category') UI.ftx.sub = ''; renderContent(); }
     if (t.id === 'timer-biz') { S.timer.biz = t.value; save(); }
     if (t.id === 'import-file' && t.files[0]) {

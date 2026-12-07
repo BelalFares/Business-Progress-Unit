@@ -14,6 +14,7 @@ Browser (GitHub Pages)  →  Apps Script connector  →  Google Drive
 
 ## Tabs
 - **Business tabs**: Overview, Milestones, Actions (Kanban with dependencies), Decisions, Daily log, Dependencies & risks, Team.
+- **Job tab** (a business of kind `job`): a monitoring Overview, Meetings (minutes with date, time, attendees, and linked actions, decisions and questions), Actions, Decisions, Questions, People & access (an onboarding tracker per team member), Knowledge, Data & models (the linked plan sheet, read live and read-only) and Log.
 - **Financial Manager**: Dashboard (budget by category, spending per day, accounts, subcategories), Transactions, Savings plan, Wealth & Zakat, Reference.
 
 ## Financial Manager
@@ -32,6 +33,7 @@ Sheets and columns are found by their header names and labels, not fixed cells, 
 | `bootstrap` | Returns `{ me, state, rev, fin, engine }` |
 | `sync` `{ rev, finRev }` | Returns business `state` only if it changed, and `fin` only if Fin Tracking changed (`{ unchanged: true }` otherwise) |
 | `fin` | Re-reads Fin Tracking: `{ data, stats, rev, readAt }` |
+| `plan` `{ biz }` | Reads every tab of the plan sheet linked to that business (the link saved in State, read-only): `{ linked, name, url, readAt, sheets }` |
 | `save` `{ rev, state }` | Saves business data, or returns `{ conflict, state, rev }` if another device saved first |
 | `signout` | Ends the session |
 
