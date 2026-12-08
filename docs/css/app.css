@@ -1140,7 +1140,9 @@ h4.grp span { display: inline-grid; place-items: center; min-width: 18px; height
 :root[data-theme="dark"] .nav-item.active { background: var(--surface-3); box-shadow: 0 6px 16px -8px rgba(0,0,0,.6); }
 .nav-item .chip, .nav-item .chip.has-logo { width: 34px; height: 34px; flex: none; display: grid; place-items: center; font-size: 19px; font-weight: 800; color: var(--c); background: none; box-shadow: none; padding: 0; }
 .nav-item .chip svg { width: 21px; height: 21px; }
-.nav-item .chip.has-logo img { width: 34px; height: 34px; border-radius: 10px; object-fit: cover; }
+/* logos keep their own proportions: scaled down to fit, never cropped or stretched */
+.nav-item .chip.has-logo { display: flex; align-items: center; justify-content: center; overflow: visible; }
+.nav-item .chip.has-logo img { width: auto; height: auto; max-width: 34px; max-height: 34px; object-fit: contain; border-radius: 6px; flex: none; }
 .nav-item .lbl { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .nav-item .lbl .name { font-size: 14px; font-weight: 600; color: var(--text-primary); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nav-item.active .lbl .name { font-weight: 700; }

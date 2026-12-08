@@ -159,7 +159,8 @@
     const fin = S.fin;
     S = migrate(state || EMPTY());
     if (fin) S.fin = fin;
-    setRev(rev); saveLocal(); render();
+    const kept = restoreStores(); // a business sheet is the master: its records win over the Drive copy
+    setRev(rev); saveLocal(); if (kept && CLOUD) queuePush(); render();
   }
   function adoptFin(f, quiet) {
     if (!f) return;
@@ -1401,8 +1402,25 @@
     const P = storeState(biz), { recs, kv } = P.parsed;
     STORE_TABS.forEach(([, coll]) => { S[coll] = S[coll].filter((x) => x.biz !== biz).concat(recs[coll]); });
     const b = BIZ(biz); Object.entries(kv).forEach(([k, v]) => { if (k !== 'name' || v) b[k] = v; });
-    P.base = storeRows(biz);
+    P.base = storeRows(biz); P.snap = snapStore(biz);
     saveLocal(); if (CLOUD) queuePush();
+  }
+  /** what the sheet holds for a business, as records (taken after each read and each write) */
+  function snapStore(biz) {
+    const b = BIZ(biz);
+    return JSON.stringify({ colls: Object.fromEntries(STORE_TABS.map(([, c]) => [c, of(c, biz)])), kv: Object.fromEntries(STORE_KV.map(([, k]) => [k, b[k]])) });
+  }
+  /** after the Drive copy is adopted: put each linked business back as its sheet has it */
+  function restoreStores() {
+    let n = 0;
+    S.businesses.forEach((b) => {
+      const P = UI.stores?.[b.id];
+      if (!P?.snap || !isStored(b.id) || P.timer || P.writing) return;
+      const { colls, kv } = JSON.parse(P.snap);
+      STORE_TABS.forEach(([, c]) => { S[c] = S[c].filter((x) => x.biz !== b.id).concat(colls[c] || []); });
+      Object.assign(b, kv); n++;
+    });
+    return n;
   }
   /** after any change: write the rows that differ from the sheet */
   function queueStore() {
@@ -1415,7 +1433,7 @@
   async function writeStore(biz) {
     const P = storeState(biz);
     if (P.writing) { P.again = true; return; }
-    const cur = storeRows(biz), base = P.base, ops = [];
+    const cur = storeRows(biz), snap = snapStore(biz), base = P.base, ops = [];
     STORE_TABS.forEach(([tab, , idh]) => {
       const a = base[tab] || {}, c = cur[tab] || {};
       const upserts = Object.keys(c).filter((id) => JSON.stringify(c[id]) !== JSON.stringify(a[id])).map((id) => c[id]);
@@ -1423,12 +1441,12 @@
       if (upserts.length || deletes.length) ops.push({ tab, id: idh, upserts, deletes });
     });
     const kv = Object.entries(cur.$kv).filter(([l, v]) => JSON.stringify(v) !== JSON.stringify(base.$kv?.[l]));
-    if (!ops.length && !kv.length) { if (P.werror) { P.werror = ''; if (UI.tab === biz) renderContent(); } return; }
+    if (!ops.length && !kv.length) { P.snap = snap; if (P.werror) { P.werror = ''; if (UI.tab === biz) renderContent(); } return; }
     P.writing = true; P.werror = '';
     if (UI.tab === biz) renderContent();
     try {
       await api('storewrite', { biz, ops, kv });
-      P.base = cur; P.wroteAt = Date.now();
+      P.base = cur; P.snap = snap; P.wroteAt = Date.now();
     } catch (e) { P.werror = e.message; toast(`Not written to the business sheet: ${e.message}`, true); }
     finally {
       P.writing = false;
