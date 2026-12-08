@@ -1423,7 +1423,7 @@
       if (upserts.length || deletes.length) ops.push({ tab, id: idh, upserts, deletes });
     });
     const kv = Object.entries(cur.$kv).filter(([l, v]) => JSON.stringify(v) !== JSON.stringify(base.$kv?.[l]));
-    if (!ops.length && !kv.length) return;
+    if (!ops.length && !kv.length) { if (P.werror) { P.werror = ''; if (UI.tab === biz) renderContent(); } return; }
     P.writing = true; P.werror = '';
     if (UI.tab === biz) renderContent();
     try {
