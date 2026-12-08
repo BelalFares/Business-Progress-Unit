@@ -10,7 +10,7 @@ Browser (GitHub Pages)  →  Apps Script connector  →  Google Drive
 
 - **Data lives only in Google Drive.** This repo holds code only: no plans, no finances, no emails.
 - **Only approved accounts can sign in.** Google sign-in is checked on the server against the **Access** tab; anyone else gets "not approved". Removing an email locks it out immediately, even mid-session.
-- **Finance is read-only.** The connector has only the `spreadsheets.readonly` permission for files other than its own sheet, so it cannot change Fin Tracking.
+- **Finance is read-only.** No code path writes to Fin Tracking, and the business-sheet writer refuses it by ID. The connector writes only to its own sheet and to a business sheet linked on a business (`store`).
 
 ## Tabs
 - **Business tabs**: Overview, Milestones, Actions (Kanban with dependencies), Decisions, Daily log, Dependencies & risks, Team.
@@ -33,7 +33,8 @@ Sheets and columns are found by their header names and labels, not fixed cells, 
 | `bootstrap` | Returns `{ me, state, rev, fin, engine }` |
 | `sync` `{ rev, finRev }` | Returns business `state` only if it changed, and `fin` only if Fin Tracking changed (`{ unchanged: true }` otherwise) |
 | `fin` | Re-reads Fin Tracking: `{ data, stats, rev, readAt }` |
-| `plan` `{ biz, which }` | Reads every tab of a sheet linked to that business, read-only, using only the link saved in State: `which: 'sheet'` (plan sheet, text as displayed) or `'monitor'` (monitoring sheet, raw values). Returns `{ linked, name, url, readAt, sheets }` |
+| `plan` `{ biz, which }` | Reads every tab of a sheet linked to that business, using only the link saved in State: `which: 'sheet'` (plan sheet, text as displayed), `'monitor'` (monitoring sheet, raw values) or `'store'` (business sheet, raw values). Returns `{ linked, name, url, readAt, sheets }` |
+| `storewrite` `{ biz, ops, kv }` | Writes the app's changes into the business sheet linked as `store` on that business: rows upserted or deleted by the ID in column A (only the app's columns are written), and Business tab values. Refuses the Fin Tracking sheet. |
 | `save` `{ rev, state }` | Saves business data, or returns `{ conflict, state, rev }` if another device saved first |
 | `signout` | Ends the session |
 

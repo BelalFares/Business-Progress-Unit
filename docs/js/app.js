@@ -99,7 +99,7 @@
     s.settings.fx = Object.assign({}, base.settings.fx, s.settings.fx);
     return s;
   }
-  function save() { saveLocal(); if (CLOUD) queuePush(); }
+  function save() { saveLocal(); if (CLOUD) queuePush(); queueStore(); }
   function saveLocal() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { console.warn('Local copy not saved', e); } }
 
   /* ---------------- cloud: sign-in and the Apps Script connector ---------------- */
@@ -537,7 +537,8 @@
       { k: 'share', label: 'My ownership %', type: 'number' },
       { k: 'budget', label: `Budget (${S.settings.baseCurrency})`, type: 'number', help: 'Planned total spend to compare against in Financial Manager.' },
       ...(isWorkBiz(b) ? [{ k: 'sheet', label: 'Plan sheet (Google Sheets link)', full: 1, help: 'Read live and read-only in Data & models. Kept in your Drive data only.' },
-        { k: 'monitor', label: 'Monitoring sheet (Google Sheets link)', full: 1, help: 'The master copy of meetings, actions, people… When set, this tab is read from it and edited only in Sheets.' }] : []),
+        { k: 'monitor', label: 'Monitoring sheet (Google Sheets link)', full: 1, help: 'The master copy of meetings, actions, people… When set, this tab is read from it and edited only in Sheets.' }]
+        : [{ k: 'store', label: 'Business sheet (Google Sheets link)', full: 1, help: 'The master copy of this business: the app reads it and writes every change back into it. Kept in your Drive data only.' }]),
     ] },
     settings: { label: 'Settings', fields: () => [
       { k: 'theme', label: 'Theme (this device)', type: 'select', options: opt(THEMES.map(([k, l]) => [k, l === 'System' ? 'System (follow the device)' : l])) },
@@ -586,15 +587,23 @@
   }
 
   function renderSidebar() {
-    const item = (id, color, chip, label, meta, frac, title, chipCls = '') => `<button class="nav-item ${UI.tab === id ? 'active' : ''}" data-act="tab" data-id="${id}" title="${esc(title)}" style="--c:${color}">
+    // a small progress ring: the tab's colour, red when over 100 %
+    const navRing = (frac, label) => {
+      if (frac == null) return '';
+      const f = clamp(frac, 0, 1), C = 2 * Math.PI * 9;
+      return `<span class="nav-ring ${frac > 1 ? 'over' : ''}" title="${esc(label)}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle class="fg" cx="12" cy="12" r="9" stroke-dasharray="${(f * C).toFixed(1)} ${C.toFixed(1)}"/></svg></span>`;
+    };
+    const item = (id, color, chip, label, sub, ring, badge, title, chipCls = '') => `<button class="nav-item ${UI.tab === id ? 'active' : ''}" data-act="tab" data-id="${id}" title="${esc(title)}" style="--c:${color}">
         <span class="chip ${chipCls}">${chip}</span>
-        <span class="lbl"><span class="name">${esc(label)}</span>${frac == null ? '' : `<span class="nav-bar"><i style="width:${Math.round(clamp(frac, 0, 1) * 100)}%"></i></span>`}</span>
-        ${meta}</button>`;
+        <span class="lbl"><span class="name">${esc(label)}</span><span class="nav-sub">${sub}</span></span>
+        <span class="nav-end">${badge}${ring}</span></button>`;
     const nav = S.businesses.map((b) => {
-      const m = metrics(b.id), alert = m.overdue + m.msOver;
-      const mk = bizMark(b);
-      return item(b.id, bizColor(b), mk.html, b.short || b.name,
-        alert ? `<span class="badge-count" title="${alert} overdue">${alert}</span>` : `<span class="nav-meta num">${m.progress}%</span>`, m.progress / 100, b.name, mk.cls);
+      const m = metrics(b.id), alert = m.overdue + m.msOver, mk = bizMark(b);
+      let next;
+      if (b.kind === 'job') { const nm = meetingsOf(b.id).filter(isUpcoming).pop(); next = nm ? `next ${fmtDate(nm.date)}` : `${m.open} open`; }
+      else next = m.nextMs ? (m.nextMs.due ? `next ${fmtDate(m.nextMs.due)}` : esc(m.nextMs.title)) : `${m.open} open`;
+      return item(b.id, bizColor(b), mk.html, b.short || b.name, `${esc(b.status || '')}${b.status ? ' · ' : ''}${next}`,
+        navRing(m.progress / 100, `${m.progress}% done`), alert ? `<span class="badge-count" title="${alert} overdue">${alert}</span>` : '', b.name, mk.cls);
     }).join('');
     const fu = finUsed(), alerts = finAlerts();
     const me = CLOUD && Cloud.me;
@@ -607,7 +616,8 @@
       <div class="nav-group">
         <div class="nav-label"><span>Money</span></div>
         ${item('finance', 'var(--s6)', ic('wallet'), 'Financial Manager',
-          alerts ? `<span class="badge-count" title="${alerts} categories over budget">${alerts}</span>` : fu == null ? '' : `<span class="nav-meta num" title="Budget used this month">${Math.round(fu * 100)}%</span>`, fu, 'Financial Manager')}
+          fu == null ? 'Fin Tracking' : `${Math.round(fu * 100)}% used · ${alerts ? `${alerts} over budget` : 'on budget'}`,
+          navRing(fu, fu == null ? '' : `${Math.round(fu * 100)}% of this month's budget used`), alerts ? `<span class="badge-count" title="${alerts} categories over budget">${alerts}</span>` : '', 'Financial Manager')}
       </div>
       <div class="sidebar-foot">
         ${me ? `<div class="me" title="${esc(me.email)}"><span class="me-avatar logo"><img src="img/logo.svg?v=3" alt=""></span><span class="me-text"><b>${esc(meName)}</b><small>${esc(me.email)}</small></span>
@@ -671,6 +681,7 @@
     else el.innerHTML = `<div class="page${isMastered(UI.tab) ? ' ro' : ''}">${bizView(BIZ(UI.tab))}</div>`;
     const cb = BIZ(UI.tab);
     if (isMastered(cb?.id)) setTimeout(() => loadMonitor(cb.id), 0);
+    if (isStored(cb?.id)) setTimeout(() => loadStore(cb.id), 0);
     if (cb?.kind === 'job' && cb.sheet && ['overview', 'plan'].includes(UI.sub[cb.id] || 'overview')) setTimeout(() => loadPlan(cb.id), 0);
     el.style.setProperty('--biz', UI.tab === 'finance' ? 'var(--s6)' : bizColor(UI.tab));
     bindDnD();
@@ -711,12 +722,14 @@
             ${work ? `<span class="pill">${ic('clock')} ${nextMeet ? `Next meeting: ${esc(nextMeet.title)} · ${fmtDate(nextMeet.date)}${nextMeet.time ? ' ' + esc(meetTime(nextMeet)) : ''}` : 'No meeting scheduled'}</span>` : `<span class="pill">${ic('flag')} Next: ${nextMsTxt}</span>`}
             ${b.budget ? `<span class="pill ${spent > b.budget ? 'bad' : ''}">${ic('wallet')} ${money(spent, undefined, 1)} / ${money(b.budget, undefined, 1)}</span>` : ''}
             ${isMastered(b.id) ? monPill(b) : ''}
+            ${isStored(b.id) ? storePill(b) : ''}
           </div>
         </div>
         <div class="hero-actions">
           ${isMastered(b.id) ? `${monState(b.id).data?.url ? `<a class="btn primary" href="${esc(monState(b.id).data.url)}" target="_blank" rel="noopener">${ic('edit')} Edit in Sheets</a>` : ''}<button class="btn" data-act="mon-refresh" title="Read the monitoring sheet again">${ic('refresh')} Refresh</button>`
             : `${work ? `<button class="btn" data-act="add" data-type="meeting">${ic('users')} Meeting</button>` : `<button class="btn" data-act="add" data-type="log">${ic('clock')} Log</button>`}
-          <button class="btn primary" data-act="add" data-type="action">${ic('plus')} Action</button>`}
+          <button class="btn primary" data-act="add" data-type="action">${ic('plus')} Action</button>
+          ${isStored(b.id) ? `${storeState(b.id).data?.url ? `<a class="btn" href="${esc(storeState(b.id).data.url)}" target="_blank" rel="noopener" title="Open the business sheet">${ic('file')} Sheet</a>` : ''}<button class="icon-btn" data-act="store-refresh" title="Read the business sheet again" aria-label="Read the business sheet again">${ic('refresh')}</button>` : ''}`}
           <button class="icon-btn" data-act="edit-biz" title="Edit business">${ic('edit')}</button>
         </div>
       </section>
@@ -1262,6 +1275,181 @@
       <div class="modal-head"><h3>Sheet checks <span class="muted small">· ${esc(BIZ(biz)?.name)}</span></h3><button type="button" class="icon-btn" data-act="close-modal" aria-label="Close">${ic('x')}</button></div>
       <div class="modal-body"><ul class="check-list">${w.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>
       <div class="modal-foot">${monState(biz).data?.url ? `<a class="btn primary" href="${esc(monState(biz).data.url)}" target="_blank" rel="noopener">${ic('edit')} Edit in Sheets</a>` : ''}<button type="button" class="btn" data-act="close-modal">Close</button></div>
+    </div></div>`;
+  }
+
+  /* ---- business sheet ("store"): the master copy of a business's records, read live and written back row by row ---- */
+  const SL = {
+    ms: { planned: 'Planned', active: 'Active', 'at-risk': 'At risk', done: 'Done' },
+    prio: { P1: 'P1', P2: 'P2', P3: 'P3' },
+    act: { todo: 'To do', doing: 'In progress', blocked: 'Blocked', done: 'Done' },
+    dec: { pending: 'Pending', decided: 'Decided', revisit: 'Revisit' },
+    imp: { low: 'Low', medium: 'Medium', high: 'High' },
+    log: { note: 'Note', session: 'Timer session' },
+    dept: { external: 'External party', internal: 'Internal / partner', cross: 'Cross-business' },
+    deps: { waiting: 'Waiting', progress: 'In progress', resolved: 'Resolved' },
+    risk: { open: 'Open', mitigated: 'Mitigated', closed: 'Closed' },
+    txn: { expense: 'Expense', investment: 'Investment / capex', income: 'Income' },
+  };
+  // [tab, collection, ID header, [[header, field, kind, default]]]: the same layout as the business sheet template
+  const STORE_TABS = [
+    ['Milestones', 'milestones', 'Milestone ID', [['Milestone', 'title'], ['Definition of done', 'desc'], ['Target date', 'due', 'date'], ['Status', 'status', 'ms', 'planned'], ['Owner', 'owner', '', 'Me'], ['Created', 'created', 'date']]],
+    ['Actions', 'actions', 'Action ID', [['Action', 'title'], ['Milestone ID', 'milestoneId'], ['Owner', 'owner', '', 'Me'], ['Priority', 'priority', 'prio', 'P2'], ['Status', 'status', 'act', 'todo'], ['Due', 'due', 'date'], ['Estimate (min)', 'estimate', 'num'], ['Depends on', 'deps', 'list'], ['Notes', 'notes'], ['Created', 'created', 'date'], ['Done on', 'doneAt', 'date']]],
+    ['Decisions', 'decisions', 'Decision ID', [['Date', 'date', 'date'], ['Decision to make', 'title'], ['Context', 'context'], ['Options', 'options'], ['Decision taken', 'decision'], ['Rationale', 'rationale'], ['Status', 'status', 'dec', 'pending'], ['Impact', 'impact', 'imp', 'medium'], ['Owner', 'owner', '', 'Me'], ['Created', 'created', 'date']]],
+    ['Log', 'logs', 'Log ID', [['Date', 'date', 'date'], ['Minutes', 'minutes', 'num'], ['Type', 'kind', 'log', 'note'], ['What was done', 'text'], ['Wins', 'wins'], ['Blockers', 'blockers']]],
+    ['Dependencies', 'deps', 'Dependency ID', [['Waiting on', 'title'], ['From whom', 'party'], ['Type', 'type', 'dept', 'external'], ['Status', 'status', 'deps', 'waiting'], ['Expected by', 'expected', 'date'], ['Linked business', 'linkedBiz', 'biz'], ['Notes', 'notes'], ['Created', 'created', 'date']]],
+    ['Risks', 'risks', 'Risk ID', [['Risk', 'title'], ['Likelihood (1-5)', 'likelihood', 'n15', '3'], ['Impact (1-5)', 'impact', 'n15', '3'], ['Status', 'status', 'risk', 'open'], ['Owner', 'owner', '', 'Me'], ['Mitigation', 'mitigation'], ['Created', 'created', 'date']]],
+    ['People', 'people', 'Person ID', [['Name', 'name'], ['Role', 'role'], ['Contact', 'contact'], ['Notes', 'notes'], ['Created', 'created', 'date']]],
+    ['Transactions', 'txns', 'Transaction ID', [['Date', 'date', 'date'], ['Type', 'type', 'txn', 'expense'], ['Category', 'category'], ['Amount', 'amount', 'num'], ['Currency', 'currency', '', 'EGP'], ['Note', 'note']]],
+    ['History', 'audit', 'History ID', [['When', 'ts', 'ts'], ['What happened', 'text']]],
+  ];
+  const STORE_KV = [['Name', 'name'], ['Short name', 'short'], ['Tagline', 'tagline'], ['Status', 'status'], ['Partner', 'partner'], ['My share %', 'share', 'num'], ['Budget', 'budget', 'num'], ['Start date', 'startDate', 'date']];
+  const isStored = (biz) => { const b = BIZ(biz); return !!(b && b.kind !== 'job' && b.store); };
+  function storeState(biz) {
+    UI.stores = UI.stores || {};
+    if (!UI.stores[biz]) UI.stores[biz] = { data: null };
+    return UI.stores[biz];
+  }
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const tsText = (ms) => { if (!ms) return ''; const d = new Date(ms); return `${isoOf(d)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+  const tsFrom = (v) => { if (typeof v === 'number' && isFinite(v)) { const d = new Date(Math.round((v - 25569) * 864e5)); return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes()).getTime(); } const t = Date.parse(String(v || '').replace(' ', 'T')); return isNaN(t) ? 0 : t; };
+  /** a record → the cell values the sheet holds (labels for codes, ISO dates, numbers) */
+  function cellOut(kind, v) {
+    if (kind === 'date') return v || '';
+    if (kind === 'num') return v === '' || v == null || isNaN(+v) ? '' : +v;
+    if (kind === 'n15') return v === '' || v == null ? '' : +v;
+    if (kind === 'list') return (v || []).join(', ');
+    if (kind === 'ts') return tsText(v);
+    if (kind === 'biz') return v ? BIZ(v)?.name || v : '';
+    if (SL[kind]) return v ? SL[kind][v] || v : '';
+    return v == null ? '' : String(v);
+  }
+  function storeRows(biz) {
+    const out = {};
+    STORE_TABS.forEach(([tab, coll, idh, cols]) => {
+      out[tab] = {};
+      of(coll, biz).forEach((r) => { const o = { [idh]: r.id }; cols.forEach(([h, k, kind]) => { o[h] = cellOut(kind, r[k]); }); out[tab][r.id] = o; });
+    });
+    const b = BIZ(biz); out.$kv = Object.fromEntries(STORE_KV.map(([l, k, kind]) => [l, cellOut(kind, b[k])]));
+    return out;
+  }
+  /** the sheet's rows → records, plus checks for the rows it cannot use */
+  function parseStore(D, biz) {
+    const warns = [], recs = {}, seen = new Set();
+    const tab = (name) => (D.sheets || []).find((s) => s.title.trim().toLowerCase() === name.toLowerCase());
+    STORE_TABS.forEach(([name, coll, idh, cols]) => {
+      recs[coll] = [];
+      const s = tab(name); if (!s) { warns.push(`No "${name}" tab.`); return; }
+      const v = s.values || [], h = v.findIndex((r) => monTxt(r[0]) === idh);
+      if (h < 0) { warns.push(`${name}: header "${idh}" not found in column A.`); return; }
+      const head = v[h].map(monTxt);
+      for (let i = h + 1; i < v.length; i++) {
+        const row = v[i] || []; if (!row.some((x) => monTxt(x))) continue;
+        const get = (hn) => { const j = head.indexOf(hn); return j < 0 ? '' : row[j]; };
+        let id = monTxt(row[0]);
+        if (!id) { id = `${coll.slice(0, 3)}_${biz}_r${i + 1}`; warns.push(`${name} row ${i + 1}: no ID (the app uses ${id} until you add one).`); }
+        if (seen.has(id)) { warns.push(`${name} row ${i + 1}: ID ${id} is used twice.`); continue; }
+        seen.add(id);
+        const r = { id, biz };
+        cols.forEach(([hn, k, kind, def]) => {
+          const x = get(hn);
+          if (kind === 'date') r[k] = monDate(x);
+          else if (kind === 'num') r[k] = monTxt(x) === '' ? (k === 'estimate' || k === 'minutes' ? 0 : '') : +x || 0;
+          else if (kind === 'n15') r[k] = monTxt(x) === '' ? def : String(Math.max(1, Math.min(5, Math.round(+x) || 3)));
+          else if (kind === 'list') r[k] = monList(x);
+          else if (kind === 'ts') r[k] = tsFrom(x);
+          else if (kind === 'biz') { const t = monTxt(x); r[k] = t ? (S.businesses.find((b) => b.name === t || b.id === t)?.id || '') : ''; if (t && !r[k]) warns.push(`${name} row ${i + 1}: business "${t}" not found.`); }
+          else if (SL[kind]) {
+            const t = monTxt(x), c = t ? Object.keys(SL[kind]).find((c) => c.toLowerCase() === t.toLowerCase() || SL[kind][c].toLowerCase() === t.toLowerCase()) : null;
+            if (t && c == null) warns.push(`${name} row ${i + 1}: "${t}" is not an allowed ${hn.toLowerCase()} (see Lists).`);
+            r[k] = c ?? def;
+          } else r[k] = monTxt(x) || def || '';
+        });
+        if (coll === 'audit' && !r.ts) r.ts = 0;
+        recs[coll].push(r);
+      }
+    });
+    const ms = new Set(recs.milestones.map((m) => m.id)), as = new Set(recs.actions.map((a) => a.id));
+    recs.actions.forEach((a) => {
+      if (a.milestoneId && !ms.has(a.milestoneId)) { warns.push(`Actions: ${a.id} points to milestone ${a.milestoneId}, which is not in Milestones.`); a.milestoneId = ''; }
+      a.deps = a.deps.filter((d) => as.has(d) || (warns.push(`Actions: ${a.id} depends on ${d}, which is not in Actions.`), false));
+      if (a.status === 'done' && !a.doneAt) a.doneAt = a.created || todayISO();
+    });
+    const kv = {}, bt = tab('Business');
+    if (bt) (bt.values || []).forEach((r) => { const l = monTxt(r[0]); const f = STORE_KV.find(([x]) => x === l); if (f) kv[f[1]] = f[2] === 'date' ? monDate(r[1]) : f[2] === 'num' ? (monTxt(r[1]) === '' ? '' : +r[1]) : monTxt(r[1]); });
+    return { recs, kv, warns };
+  }
+  async function loadStore(biz, force) {
+    const P = storeState(biz);
+    if (P.loading || !isStored(biz)) return;
+    if (!force && P.tried && Date.now() - (P.data?.readAt || 0) < 120000) return;
+    if (!CLOUD || !Cloud.session) return;
+    if (P.writing || P.timer || Cloud.dirty || Cloud.pushing) { setTimeout(() => loadStore(biz, force), 1500); return; } // write our changes first
+    P.loading = true; P.tried = true; P.error = '';
+    try {
+      const d = await api('plan', { biz, which: 'store' });
+      if (d.linked === false) throw new Error('No business sheet link is saved on this business yet.');
+      if (P.timer || P.writing) return; // a change was made meanwhile: it is written first, then read again
+      P.data = d; P.parsed = parseStore(d, biz); P.link = BIZ(biz).store;
+      applyStore(biz);
+      if (force) toast(`${d.name} read`);
+    } catch (e) { P.error = e.message; if (force) toast(e.message, true); }
+    finally { P.loading = false; if (UI.tab === biz) render(); else renderSidebar(); }
+  }
+  /** puts the sheet's records in place of the business's own (and remembers them as the sheet's state) */
+  function applyStore(biz) {
+    const P = storeState(biz), { recs, kv } = P.parsed;
+    STORE_TABS.forEach(([, coll]) => { S[coll] = S[coll].filter((x) => x.biz !== biz).concat(recs[coll]); });
+    const b = BIZ(biz); Object.entries(kv).forEach(([k, v]) => { if (k !== 'name' || v) b[k] = v; });
+    P.base = storeRows(biz);
+    saveLocal(); if (CLOUD) queuePush();
+  }
+  /** after any change: write the rows that differ from the sheet */
+  function queueStore() {
+    S.businesses.forEach((b) => {
+      if (!isStored(b.id)) return;
+      const P = storeState(b.id); if (!P.base) return;
+      clearTimeout(P.timer); P.timer = setTimeout(() => { P.timer = 0; writeStore(b.id); }, 900);
+    });
+  }
+  async function writeStore(biz) {
+    const P = storeState(biz);
+    if (P.writing) { P.again = true; return; }
+    const cur = storeRows(biz), base = P.base, ops = [];
+    STORE_TABS.forEach(([tab, , idh]) => {
+      const a = base[tab] || {}, c = cur[tab] || {};
+      const upserts = Object.keys(c).filter((id) => JSON.stringify(c[id]) !== JSON.stringify(a[id])).map((id) => c[id]);
+      const deletes = Object.keys(a).filter((id) => !c[id]);
+      if (upserts.length || deletes.length) ops.push({ tab, id: idh, upserts, deletes });
+    });
+    const kv = Object.entries(cur.$kv).filter(([l, v]) => JSON.stringify(v) !== JSON.stringify(base.$kv?.[l]));
+    if (!ops.length && !kv.length) return;
+    P.writing = true; P.werror = '';
+    if (UI.tab === biz) renderContent();
+    try {
+      await api('storewrite', { biz, ops, kv });
+      P.base = cur; P.wroteAt = Date.now();
+    } catch (e) { P.werror = e.message; toast(`Not written to the business sheet: ${e.message}`, true); }
+    finally {
+      P.writing = false;
+      if (P.again) { P.again = false; writeStore(biz); }
+      if (UI.tab === biz) renderContent();
+    }
+  }
+  /** shown in the hero: where the data lives, and whether the sheet is up to date */
+  function storePill(b) {
+    const P = storeState(b.id), w = P.parsed?.warns || [];
+    if (P.werror) return `<button class="pill bad pill-btn" data-act="store-retry" title="${esc(P.werror)}">${ic('alert')} Not written to the sheet · retry</button>`;
+    if (P.error && !P.data) return `<span class="pill bad" title="${esc(P.error)}">${ic('alert')} Business sheet not read · showing the last copy</span>`;
+    const st = P.writing || P.timer ? `<span class="pill info">${ic('refresh')} Writing to the sheet…</span>` : P.data ? `<span class="pill good" title="Read ${esc(new Date(P.data.readAt).toLocaleString('en-GB'))}${P.wroteAt ? ' · last written ' + esc(new Date(P.wroteAt).toLocaleString('en-GB')) : ''}">${ic('check')} In sync with the sheet</span>` : '';
+    return st + (w.length ? `<button class="pill warn pill-btn" data-act="store-checks" title="Rows in the business sheet to fix">${ic('alert')} ${w.length} sheet check${w.length === 1 ? '' : 's'}</button>` : '');
+  }
+  function storeChecks(biz) {
+    const P = storeState(biz), w = P.parsed?.warns || [];
+    $('#modal-root').innerHTML = `<div class="overlay" data-act="close-modal-bg"><div class="modal">
+      <div class="modal-head"><h3>Sheet checks <span class="muted small">· ${esc(BIZ(biz)?.name)}</span></h3><button type="button" class="icon-btn" data-act="close-modal" aria-label="Close">${ic('x')}</button></div>
+      <div class="modal-body"><ul class="check-list">${w.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>
+      <div class="modal-foot">${P.data?.url ? `<a class="btn primary" href="${esc(P.data.url)}" target="_blank" rel="noopener">${ic('edit')} Open the sheet</a>` : ''}<button type="button" class="btn" data-act="close-modal">Close</button></div>
     </div></div>`;
   }
 
@@ -1921,7 +2109,9 @@
     }
     const sc = SCHEMA[type];
     if (type === 'biz') { const was = item.sheet; Object.assign(item, data); if (was !== item.sheet && UI.plans?.[item.id]) { UI.plans[item.id] = { data: null }; localStorage.removeItem(KEY + '.plan.' + item.id); }
-      if (UI.mons?.[item.id]) { UI.mons[item.id] = { data: null }; localStorage.removeItem(KEY + '.mon.' + item.id); } return commit(item.id, `Business details updated`); }
+      if (UI.mons?.[item.id]) { UI.mons[item.id] = { data: null }; localStorage.removeItem(KEY + '.mon.' + item.id); }
+      if (UI.stores?.[item.id] && UI.stores[item.id].link !== item.store) UI.stores[item.id] = null;
+      return commit(item.id, `Business details updated`); }
     if (item) {
       const wasDone = item.status;
       Object.assign(item, data);
@@ -1974,6 +2164,9 @@
       case 'plan-refresh': loadPlan(UI.tab, true); break;
       case 'mon-refresh': loadMonitor(UI.tab, true); break;
       case 'mon-checks': monChecks(UI.tab); break;
+      case 'store-refresh': loadStore(UI.tab, true); break;
+      case 'store-checks': storeChecks(UI.tab); break;
+      case 'store-retry': storeState(UI.tab).werror = ''; writeStore(UI.tab); break;
       case 'wf-clear': UI.wf[id] = {}; wfSave(); renderContent(); break;
       case 'wf-set': { const [sc, k, ...v] = id.split(':'), f = wfOf(sc), val = v.join(':'); f[k] = f[k] === val ? '' : val; if (k === 'col') delete f.val; wfSave(); renderContent(); break; }
       case 'edit': { const item = S[SCHEMA[type].coll].find((x) => x.id === id); if (item) openForm(type, item); break; }

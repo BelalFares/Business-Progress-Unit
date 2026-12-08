@@ -3,11 +3,14 @@
  *
  * Bound to the "Command Center Data" Google Sheet. The web app (GitHub Pages) talks only to this.
  *  - Finance: reads the Fin Tracking Google Sheet READ-ONLY and returns its data plus computed stats.
- *    The script only has the spreadsheets.readonly permission for other files, so it cannot change
- *    Fin Tracking even by mistake. FinEngine.gs (a copy of docs/js/fin-engine.js) does the maths.
+ *    No code path writes to it, and storeWrite_ refuses it by ID. FinEngine.gs (a copy of
+ *    docs/js/fin-engine.js) does the maths.
  *  - Linked sheets: a business can link a "plan sheet" (technical plan) and a "monitoring sheet" (the master
- *    copy of its meetings, actions, people...). Both are read READ-ONLY, and only the links saved on that
- *    business in State are used, never a link sent by the browser.
+ *    copy of its meetings, actions, people...). Both are read READ-ONLY.
+ *  - Business sheet ("store"): a business can link its own sheet as the master copy of its records. It is
+ *    read like the others, and the app writes its changes back row by row (matched on the ID in column A).
+ *    It is the only sheet the script ever writes to besides this one.
+ *  - For every linked sheet only the link saved on that business in State is used, never a link sent by the browser.
  *  - Businesses: milestones, actions, decisions, logs... are stored as JSON in this sheet's State tab.
  *  - Access: only emails listed in the Access tab can sign in. Google sign-in is verified on the
  *    server, then the browser gets a session that expires (Settings → "Session hours").
@@ -34,7 +37,8 @@ function doPost(e) {
       case 'bootstrap': data = bootstrap_(user); break;
       case 'sync':      data = sync_(req.rev, req.finRev); break;
       case 'fin':       data = finSafe_(''); break;
-      case 'plan':      data = plan_(req.biz, req.which === 'monitor' ? 'monitor' : 'sheet'); break;
+      case 'plan':      data = plan_(req.biz, req.which === 'monitor' || req.which === 'store' ? req.which : 'sheet'); break;
+      case 'storewrite': data = storeWrite_(user, req.biz, req.ops, req.kv); break;
       case 'save':      data = save_(user, req.rev, req.state); break;
       case 'seed':      data = { state: seed_() }; break;
       case 'signout':   endSession_(req.session); data = true; break;
@@ -229,7 +233,7 @@ function readFin_() {
 }
 
 // ------------------------------------------------------------------ plan sheets (read-only)
-const PLAN_MAX_ROWS = 600, PLAN_MAX_COLS = 30;
+const PLAN_MAX_ROWS = 600, PLAN_MAX_COLS = 30, STORE_MAX_ROWS = 3000;
 
 /**
  * Every tab of a sheet linked to a business. Filters and hidden rows do not apply.
@@ -240,13 +244,13 @@ function plan_(biz, which) {
   const st = readState_().state || {};
   const b = (st.businesses || []).filter(function (x) { return x && x.id === biz; })[0];
   if (!b) throw new Error('Unknown business.');
-  const raw = which === 'monitor';
-  const m = /\/d\/([a-zA-Z0-9_-]{20,})/.exec(String((raw ? b.monitor : b.sheet) || ''));
+  const raw = which !== 'sheet';
+  const m = /\/d\/([a-zA-Z0-9_-]{20,})/.exec(String((which === 'store' ? b.store : which === 'monitor' ? b.monitor : b.sheet) || ''));
   if (!m) return { linked: false };
   const id = m[1];
   let meta;
   try { meta = Sheets.Spreadsheets.get(id, { fields: 'properties.title,sheets.properties(title,sheetId)' }); }
-  catch (e) { throw new Error('Cannot open the ' + (raw ? 'monitoring' : 'plan') + ' sheet (' + String(e.message || e) + '). Check the link on the business.'); }
+  catch (e) { throw new Error('Cannot open the ' + ({ store: 'business', monitor: 'monitoring', sheet: 'plan' })[which] + ' sheet (' + String(e.message || e) + '). Check the link on the business.'); }
   const tabs = meta.sheets.map(function (s) { return s.properties; });
   const res = Sheets.Spreadsheets.Values.batchGet(id, {
     ranges: tabs.map(function (t) { return "'" + t.title.replace(/'/g, "''") + "'!A1:" + col_(PLAN_MAX_COLS) + PLAN_MAX_ROWS; }),
@@ -256,6 +260,69 @@ function plan_(biz, which) {
     return { title: tabs[i].title, gid: tabs[i].sheetId, values: (vr.values || []).map(function (r) { return raw ? r : r.map(String); }) };
   });
   return { linked: true, name: meta.properties.title, url: 'https://docs.google.com/spreadsheets/d/' + id + '/edit', readAt: Date.now(), sheets: sheets };
+}
+
+/**
+ * Writes the app's changes into a business's own sheet (the link saved as `store` on the business).
+ * ops: [{ tab, id: 'Action ID', upserts: [{ 'Action ID': 'a1', Action: '…', … }], deletes: ['a2'] }]
+ * Rows are matched on the ID in column A under the header; only the named columns are written, so
+ * columns you add yourself are kept. kv: [['Name', 'My business'], …] updates the Business tab (Field / Value).
+ */
+function storeWrite_(user, biz, ops, kv) {
+  const st = readState_().state || {};
+  const b = (st.businesses || []).filter(function (x) { return x && x.id === biz; })[0];
+  if (!b) throw new Error('Unknown business.');
+  const m = /\/d\/([a-zA-Z0-9_-]{20,})/.exec(String(b.store || ''));
+  if (!m) throw new Error('No business sheet is linked to ' + b.name + '.');
+  const id = m[1];
+  if (id === finSheetId_()) throw new Error('Refused: that link is the Fin Tracking sheet, which is never written to.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const meta = Sheets.Spreadsheets.get(id, { fields: 'sheets.properties(title,sheetId)' });
+    const gid = {}; meta.sheets.forEach(function (x) { gid[x.properties.title] = x.properties.sheetId; });
+    const q = function (t) { return "'" + t.replace(/'/g, "''") + "'"; };
+    const enc = function (v) {
+      if (v === null || v === undefined || v === '') return '';
+      if (typeof v === 'number' || typeof v === 'boolean') return v;
+      const s = String(v);
+      return /^\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?$/.test(s) ? s : "'" + s; // dates stay dates; everything else is kept as text
+    };
+    const data = [], drops = [];
+    let n = 0;
+    (ops || []).forEach(function (op) {
+      if (!gid.hasOwnProperty(op.tab)) throw new Error('The business sheet has no "' + op.tab + '" tab.');
+      const vals = Sheets.Spreadsheets.Values.get(id, q(op.tab) + '!A1:' + col_(PLAN_MAX_COLS) + STORE_MAX_ROWS).values || [];
+      const h = vals.findIndex(function (r) { return String(r[0] || '').trim() === op.id; });
+      if (h < 0) throw new Error(op.tab + ': header "' + op.id + '" not found in column A.');
+      const head = vals[h].map(function (x) { return String(x).trim(); });
+      const at = {}; let last = h;
+      for (let i = h + 1; i < vals.length; i++) { const k = String((vals[i] || [])[0] || '').trim(); if (k) at[k] = i; if ((vals[i] || []).some(function (x) { return String(x).trim(); })) last = i; }
+      (op.upserts || []).forEach(function (rec) {
+        const key = String(rec[op.id] || '').trim(); if (!key) return;
+        const i = at.hasOwnProperty(key) ? at[key] : (at[key] = ++last);
+        const old = vals[i] || [];
+        const row = head.map(function (hn, j) { return rec.hasOwnProperty(hn) ? enc(rec[hn]) : (old[j] === undefined ? '' : old[j]); });
+        data.push({ range: q(op.tab) + '!A' + (i + 1), values: [row] }); n++;
+      });
+      (op.deletes || []).forEach(function (key) { if (at.hasOwnProperty(key) && at[key] <= h + vals.length) drops.push({ sheetId: gid[op.tab], row: at[key] }); });
+    });
+    if (kv && kv.length) {
+      if (!gid.hasOwnProperty('Business')) throw new Error('The business sheet has no "Business" tab.');
+      const bv = Sheets.Spreadsheets.Values.get(id, "'Business'!A1:A60").values || [];
+      kv.forEach(function (pair) {
+        const i = bv.findIndex(function (r) { return String(r[0] || '').trim() === pair[0]; });
+        if (i >= 0) { data.push({ range: "'Business'!B" + (i + 1), values: [[enc(pair[1])]] }); n++; }
+      });
+    }
+    if (data.length) Sheets.Spreadsheets.Values.batchUpdate({ valueInputOption: 'USER_ENTERED', data: data }, id);
+    if (drops.length) {
+      drops.sort(function (a, c) { return c.row - a.row; }); // bottom first, so row numbers stay valid
+      Sheets.Spreadsheets.batchUpdate({ requests: drops.map(function (d) { return { deleteDimension: { range: { sheetId: d.sheetId, dimension: 'ROWS', startIndex: d.row, endIndex: d.row + 1 } } }; }) }, id);
+    }
+    log_(user.email, 'store', b.name + ': ' + n + ' written, ' + drops.length + ' removed');
+    return { written: n, removed: drops.length, at: Date.now() };
+  } finally { lock.releaseLock(); }
 }
 
 /** Same shape the browser's .xlsx reader gives the engine: cells by A1 reference. */
