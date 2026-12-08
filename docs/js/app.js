@@ -44,6 +44,7 @@
     menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
     chevron: '<path d="M15 6l-6 6 6 6"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+    monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
     pin: '<path d="M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
     refresh: '<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/>',
@@ -70,6 +71,20 @@
   };
   function readJSON(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
   let S = load();
+
+  /* ---------------- theme: light (default), dark or follow the system; kept per device ---------------- */
+  const THEMES = [['light', 'Light', 'sun'], ['dark', 'Dark', 'moon'], ['system', 'System', 'monitor']];
+  const DARK_MQ = window.matchMedia('(prefers-color-scheme: dark)');
+  const themePref = () => { const t = localStorage.getItem(KEY + '.theme'); return THEMES.some(([k]) => k === t) ? t : 'light'; };
+  function applyTheme() {
+    const pref = themePref(), t = pref === 'system' ? (DARK_MQ.matches ? 'dark' : 'light') : pref, r = document.documentElement;
+    if (r.dataset.theme !== t && document.getElementById('gsi-btn') && window.google?.accounts?.id) setTimeout(() => showSignIn($('.signin-error')?.textContent || ''), 0);
+    r.dataset.theme = t; r.dataset.themePref = pref;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t === 'dark' ? '#0f1115' : '#f4f5f8');
+  }
+  function setTheme(pref) { localStorage.setItem(KEY + '.theme', pref); applyTheme(); if (!document.body.classList.contains('signed-out')) render(); }
+  DARK_MQ.addEventListener('change', () => { if (themePref() === 'system') { applyTheme(); if (!document.body.classList.contains('signed-out')) render(); } });
+  applyTheme();
   const UI = { pinned: localStorage.getItem(KEY + '.pin') === '1', tab: localStorage.getItem(KEY + '.tab') || 'job', sub: {}, filter: { owner: '', milestone: '' }, fin: { biz: '', type: '', month: '' },
     finSub: localStorage.getItem(KEY + '.finSub') || 'dashboard', finPeriod: '', ftx: { q: '', scope: '', type: '', source: '', category: '', sub: '' }, subsAll: false };
 
@@ -243,7 +258,7 @@
     }
     loadGsi(() => {
       google.accounts.id.initialize({ client_id: CFG.GOOGLE_CLIENT_ID, auto_select: true, cancel_on_tap_outside: false, callback: (r) => signIn(r.credential) });
-      google.accounts.id.renderButton($('#gsi-btn'), { theme: 'filled_black', size: 'large', shape: 'pill', text: 'continue_with', width: 260 });
+      google.accounts.id.renderButton($('#gsi-btn'), { theme: document.documentElement.dataset.theme === 'dark' ? 'filled_black' : 'outline', size: 'large', shape: 'pill', text: 'continue_with', width: 260 });
       google.accounts.id.prompt();
     });
   }
@@ -263,6 +278,8 @@
     const frame = () => {
       if (!root.isConnected) { window.removeEventListener('resize', size); return; }
       ctx.clearRect(0, 0, W, H);
+      const lt = document.documentElement.dataset.theme !== 'dark';
+      const C = lt ? { line: '37,99,235', near: '124,58,237', dot: 'rgba(30,64,175,.55)', dotNear: 'rgba(109,40,217,.9)', k: 0.22 } : { line: '125,211,252', near: '167,139,250', dot: 'rgba(186,230,253,.75)', dotNear: 'rgba(221,214,254,.95)', k: 0.28 };
       for (const p of pts) {
         if (!still) { p.x += p.vx; p.y += p.vy; if (p.x < -20) p.x = W + 20; if (p.x > W + 20) p.x = -20; if (p.y < -20) p.y = H + 20; if (p.y > H + 20) p.y = -20; }
       }
@@ -270,11 +287,11 @@
         const a = pts[i];
         for (let j = i + 1; j < pts.length; j++) {
           const b = pts[j], d = Math.hypot(a.x - b.x, a.y - b.y);
-          if (d < 130) { ctx.strokeStyle = `rgba(125,211,252,${((1 - d / 130) * 0.28).toFixed(3)})`; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
+          if (d < 130) { ctx.strokeStyle = `rgba(${C.line},${((1 - d / 130) * C.k).toFixed(3)})`; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
         }
         const dm = Math.hypot(a.x - mouse.x, a.y - mouse.y);
-        if (dm < 180) { ctx.strokeStyle = `rgba(167,139,250,${((1 - dm / 180) * 0.55).toFixed(3)})`; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(mouse.x, mouse.y); ctx.stroke(); }
-        ctx.fillStyle = dm < 180 ? 'rgba(221,214,254,.95)' : 'rgba(186,230,253,.75)';
+        if (dm < 180) { ctx.strokeStyle = `rgba(${C.near},${((1 - dm / 180) * 0.55).toFixed(3)})`; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(mouse.x, mouse.y); ctx.stroke(); }
+        ctx.fillStyle = dm < 180 ? C.dotNear : C.dot;
         ctx.beginPath(); ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2); ctx.fill();
       }
       if (!still) requestAnimationFrame(frame);
@@ -523,6 +540,7 @@
         { k: 'monitor', label: 'Monitoring sheet (Google Sheets link)', full: 1, help: 'The master copy of meetings, actions, people… When set, this tab is read from it and edited only in Sheets.' }] : []),
     ] },
     settings: { label: 'Settings', fields: () => [
+      { k: 'theme', label: 'Theme (this device)', type: 'select', options: opt(THEMES.map(([k, l]) => [k, l === 'System' ? 'System (follow the device)' : l])) },
       { k: 'dayHours', label: 'Daily work budget (hours)', type: 'number' },
       { k: 'baseCurrency', label: 'Reporting currency', type: 'select', options: opt(Object.keys(S.settings.fx)) },
       { k: 'fxSAR', label: 'EGP per 1 SAR', type: 'number', help: 'Used to convert SAR amounts.' },
@@ -552,7 +570,7 @@
   /* ---------------- render: shell ---------------- */
   function render() {
     applyMonitors();
-    document.documentElement.dataset.theme = S.settings.theme;
+    applyTheme();
     $('.app').classList.toggle('sb-pinned', UI.pinned && WIDE.matches);
     renderSidebar(); renderTopbar(); renderContent();
     $('#tooltip').classList.remove('show'); // the element under the pointer was just replaced
@@ -636,7 +654,7 @@
         <button class="btn round ${tm.running ? '' : 'primary'}" data-act="timer" aria-label="${tm.running ? 'Stop' : 'Start'} timer">${ic(tm.running ? 'stop' : 'play')}</button>
       </div>
       ${syncBadge()}
-      <button class="btn round ghost" data-act="theme" aria-label="Toggle theme">${ic(S.settings.theme === 'dark' ? 'sun' : 'moon')}</button>`;
+      ${(() => { const p = themePref(), i = THEMES.findIndex(([k]) => k === p), nx = THEMES[(i + 1) % 3]; return `<button class="btn round ghost" data-act="theme" title="Theme: ${THEMES[i][1]} · click for ${nx[1]}" aria-label="Theme: ${THEMES[i][1]}. Switch to ${nx[1]}">${ic(THEMES[i][2])}</button>`; })()}`;
   }
   function clockText() {
     const s = Math.floor((Date.now() - S.timer.start) / 1000);
@@ -1878,7 +1896,7 @@
 
   function defaultsFor(type, biz) {
     const t = todayISO();
-    if (type === 'settings') return { dayHours: S.settings.dayHours, baseCurrency: S.settings.baseCurrency, fxSAR: S.settings.fx.SAR, fxUSD: S.settings.fx.USD };
+    if (type === 'settings') return { theme: themePref(), dayHours: S.settings.dayHours, baseCurrency: S.settings.baseCurrency, fxSAR: S.settings.fx.SAR, fxUSD: S.settings.fx.USD };
     return ({
       milestone: { status: 'planned', owner: 'Me', due: addDays(t, 30) },
       action: { priority: 'P2', status: 'todo', owner: 'Me', estimate: 30, deps: [] },
@@ -1896,6 +1914,7 @@
 
   function saveForm(type, item, biz, data) {
     if (type === 'settings') {
+      if (data.theme && data.theme !== themePref()) setTheme(data.theme);
       S.settings.dayHours = data.dayHours || 8; S.settings.baseCurrency = data.baseCurrency;
       S.settings.fx.SAR = data.fxSAR || S.settings.fx.SAR; S.settings.fx.USD = data.fxUSD || S.settings.fx.USD;
       return commit('', 'Settings updated');
@@ -1982,7 +2001,7 @@
         commit(a.biz, `Action ${isDone(a) ? 'completed' : 'reopened'}: “${a.title}”`);
         break;
       }
-      case 'theme': S.settings.theme = S.settings.theme === 'dark' ? 'light' : 'dark'; save(); render(); break;
+      case 'theme': { const i = THEMES.findIndex(([k]) => k === themePref()); setTheme(THEMES[(i + 1) % 3][0]); toast(`Theme: ${THEMES[(i + 1) % 3][1]}`); break; }
       case 'timer': toggleTimer(); break;
       case 'export': download(`bpu-backup-${todayISO()}.json`, JSON.stringify(S, null, 2), 'application/json'); toast('Backup downloaded'); break;
       case 'import': $('#import-file').click(); break;
