@@ -193,25 +193,126 @@
     } catch (e) { if (force) toast(e.message, true); } finally { Cloud.syncing = false; }
   }
 
+  /** Refresh in Financial Manager: re-read Fin Tracking now, whatever the last poll saw */
+  async function finRefresh() {
+    if (UI.finLoading) return;
+    if (!CLOUD || !Cloud.session) { toast('Sign in to read Fin Tracking from Drive.', true); return; }
+    UI.finLoading = true; if (UI.tab === 'finance') renderContent();
+    try {
+      // let a save or a background poll finish first (it would make syncNow skip)
+      for (let i = 0; i < 100 && (Cloud.syncing || Cloud.pushing || Cloud.dirty || !Cloud.ready); i++) {
+        if (Cloud.dirty && !Cloud.pushing) push();
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      const before = Cloud.finRev;
+      const d = await syncNow(true);
+      if (!d) return; // syncNow has already shown the error
+      if (d.fin && d.fin.error) throw new Error(d.fin.error);
+      toast(Cloud.finRev !== before ? `Fin Tracking updated: ${S.fin.tx.length} transactions` : 'Fin Tracking re-read: no changes in the sheet');
+    } catch (e) { toast(e.message, true); }
+    finally { UI.finLoading = false; if (UI.tab === 'finance') renderContent(); }
+  }
+
   function showSignIn(msg) {
     document.body.classList.add('signed-out');
     let el = $('#signin');
-    if (!el) { el = document.createElement('div'); el.id = 'signin'; el.className = 'signin'; document.body.appendChild(el); }
-    el.innerHTML = `<div class="card signin-card">
-        <div class="signin-photo"><img src="img/me.jpg?v=1" alt="Belal T. Fares"></div>
-        <div><h1>Belal T. Fares</h1><div class="muted">Command center</div></div>
-        <div id="gsi-btn" class="gsi-btn"></div>
+    if (!el) { el = document.createElement('div'); el.id = 'signin'; document.body.appendChild(el); }
+    el.className = 'signin portal';
+    const hr = new Date().getHours(), greet = hr < 5 ? 'Good night' : hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+    el.innerHTML = `
+      <canvas class="p-net" aria-hidden="true"></canvas>
+      <div class="p-aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="p-vignette" aria-hidden="true"></div>
+      <main class="p-card">
+        <div class="p-glare" aria-hidden="true"></div>
+        <div class="p-id">
+          <svg class="p-rings" viewBox="0 0 200 200" aria-hidden="true"><circle class="r3" cx="100" cy="100" r="99"/><circle class="r4" cx="100" cy="100" r="93"/><circle class="r1" cx="100" cy="100" r="93"/><circle class="r2" cx="100" cy="100" r="86"/></svg>
+          <div class="p-photo"><img src="img/me.jpg?v=1" alt="Belal T. Fares"><span class="p-scan" aria-hidden="true"></span></div>
+        </div>
+        <div class="p-greet">${greet}</div>
+        <h1 class="p-name" data-text="Belal T. Fares">Belal T. Fares</h1>
+        <div class="p-sub">COMMAND CENTER</div>
+        <div id="gsi-btn" class="gsi-btn p-gsi"></div>
         <p class="signin-error" role="alert">${esc(msg || '')}</p>
-      </div>`;
+        <div class="p-status"><i class="p-dot"></i><span class="p-clock"></span></div>
+      </main>`;
+    portalFx(el);
     if (!CLOUD) {
       $('#gsi-btn').innerHTML = `<div class="signin-pending">${ic('cloud')}<div><b>Not connected to Google Drive yet</b><span>Sign-in opens here once the connector setup is finished.</span></div></div>`;
       return;
     }
     loadGsi(() => {
       google.accounts.id.initialize({ client_id: CFG.GOOGLE_CLIENT_ID, auto_select: true, cancel_on_tap_outside: false, callback: (r) => signIn(r.credential) });
-      google.accounts.id.renderButton($('#gsi-btn'), { theme: 'outline', size: 'large', shape: 'pill', text: 'signin_with', width: 260 });
+      google.accounts.id.renderButton($('#gsi-btn'), { theme: 'filled_black', size: 'large', shape: 'pill', text: 'continue_with', width: 260 });
       google.accounts.id.prompt();
     });
+  }
+  /** the sign-in scene: drifting node network, pointer tilt and glare, name decode, live clock */
+  function portalFx(root) {
+    const cv = $('.p-net', root), ctx = cv.getContext('2d'), card = $('.p-card', root);
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const fine = window.matchMedia('(pointer: fine)').matches;
+    let W = 0, H = 0, pts = [];
+    const mouse = { x: -1e4, y: -1e4 };
+    const size = () => {
+      const dpr = Math.min(2, window.devicePixelRatio || 1); W = root.clientWidth; H = root.clientHeight;
+      cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const n = Math.round(Math.min(90, Math.max(26, (W * H) / 15000)));
+      pts = Array.from({ length: n }, () => ({ x: Math.random() * W, y: Math.random() * H, vx: (Math.random() - 0.5) * 0.22, vy: (Math.random() - 0.5) * 0.22, r: Math.random() * 1.3 + 0.5 }));
+    };
+    const frame = () => {
+      if (!root.isConnected) { window.removeEventListener('resize', size); return; }
+      ctx.clearRect(0, 0, W, H);
+      for (const p of pts) {
+        if (!still) { p.x += p.vx; p.y += p.vy; if (p.x < -20) p.x = W + 20; if (p.x > W + 20) p.x = -20; if (p.y < -20) p.y = H + 20; if (p.y > H + 20) p.y = -20; }
+      }
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        for (let j = i + 1; j < pts.length; j++) {
+          const b = pts[j], d = Math.hypot(a.x - b.x, a.y - b.y);
+          if (d < 130) { ctx.strokeStyle = `rgba(125,211,252,${((1 - d / 130) * 0.28).toFixed(3)})`; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
+        }
+        const dm = Math.hypot(a.x - mouse.x, a.y - mouse.y);
+        if (dm < 180) { ctx.strokeStyle = `rgba(167,139,250,${((1 - dm / 180) * 0.55).toFixed(3)})`; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(mouse.x, mouse.y); ctx.stroke(); }
+        ctx.fillStyle = dm < 180 ? 'rgba(221,214,254,.95)' : 'rgba(186,230,253,.75)';
+        ctx.beginPath(); ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2); ctx.fill();
+      }
+      if (!still) requestAnimationFrame(frame);
+    };
+    size(); window.addEventListener('resize', size); requestAnimationFrame(frame);
+
+    root.addEventListener('pointermove', (e) => {
+      mouse.x = e.clientX; mouse.y = e.clientY;
+      if (!fine || still) return;
+      const r = card.getBoundingClientRect(), px = (e.clientX - r.left) / r.width, py = (e.clientY - r.top) / r.height;
+      const cx = Math.max(-1, Math.min(1, (e.clientX / W) * 2 - 1)), cy = Math.max(-1, Math.min(1, (e.clientY / H) * 2 - 1));
+      card.style.setProperty('--rx', (-cy * 5).toFixed(2) + 'deg'); card.style.setProperty('--ry', (cx * 7).toFixed(2) + 'deg');
+      card.style.setProperty('--mx', (px * 100).toFixed(1) + '%'); card.style.setProperty('--my', (py * 100).toFixed(1) + '%');
+      root.style.setProperty('--px', cx.toFixed(3)); root.style.setProperty('--py', cy.toFixed(3));
+    });
+    root.addEventListener('pointerleave', () => { mouse.x = mouse.y = -1e4; ['--rx', '--ry'].forEach((k) => card.style.setProperty(k, '0deg')); });
+
+    // the name decodes itself
+    const h = $('.p-name', root), target = h.dataset.text, glyphs = 'ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#%&*+<>/';
+    if (!still) {
+      const t0 = performance.now();
+      const step = (now) => {
+        if (!h.isConnected) return;
+        const k = Math.max(0, Math.min(1, (now - t0 - 350) / 1100));
+        h.innerHTML = [...target].map((ch, i) => (ch === ' ' || i / target.length < k ? esc(ch) : `<span class="sc">${glyphs[(Math.random() * glyphs.length) | 0]}</span>`)).join('');
+        if (k < 1) requestAnimationFrame(step); else h.textContent = target;
+      };
+      requestAnimationFrame(step);
+    }
+    // live clock
+    const c = $('.p-clock', root);
+    const tick = () => {
+      if (!c.isConnected) return;
+      const d = new Date();
+      c.textContent = `${d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase()} · ${d.toLocaleTimeString('en-GB')} · SECURE LINK`;
+      setTimeout(tick, 1000 - d.getMilliseconds());
+    };
+    tick();
   }
   function loadGsi(cb) {
     if (window.google && google.accounts && google.accounts.id) { cb(); return; }
@@ -226,7 +327,7 @@
       const d = await api('signin', { idToken });
       Cloud.session = d.session; Cloud.me = d.me;
       localStorage.setItem(KEY + '.session', d.session); localStorage.setItem(KEY + '.me', JSON.stringify(d.me));
-      document.body.classList.remove('signed-out'); const el = $('#signin'); if (el) el.remove();
+      document.body.classList.remove('signed-out'); const el = $('#signin'); if (el) { el.classList.add('leaving'); setTimeout(() => el.remove(), 600); }
       render();
       await bootstrap();
     } catch (err) { const el = $('.signin-error'); if (el) el.textContent = err.message; }
@@ -1387,7 +1488,7 @@
         <div class="hero-actions">
           ${showPeriod ? periodSwitch(M.per) : ''}
           ${src ? `<a class="btn" href="${esc(src.url)}" target="_blank" rel="noopener" title="Open ${esc(src.name)} · last read ${esc(new Date(src.importedAt).toLocaleString('en-GB'))}">${ic('file')} Open sheet</a>` : ''}
-          ${S.fin ? `<button class="btn" data-act="fin-refresh" title="Re-read the sheet from Drive">${ic('refresh')} Refresh</button>` : ''}
+          ${S.fin ? `<button class="btn ${UI.finLoading ? 'busy' : ''}" data-act="fin-refresh" title="Re-read the sheet from Drive" ${UI.finLoading ? 'disabled' : ''}>${ic('refresh')} ${UI.finLoading ? 'Reading…' : 'Refresh'}</button>` : ''}
         </div>
       </section>
       <nav class="subtabs">${FIN_SUBS.map(([k, l]) => `<button class="subtab ${sub === k ? 'active' : ''}" data-act="fin-sub" data-id="${k}">${l}${k === 'tx' && M ? `<span class="c">${M.per.tx.length}</span>` : ''}</button>`).join('')}</nav>`;
