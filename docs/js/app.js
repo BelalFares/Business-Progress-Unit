@@ -43,6 +43,8 @@
     x: '<path d="M6 6l12 12M18 6L6 18"/>',
     menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
     chevron: '<path d="M15 6l-6 6 6 6"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+    pin: '<path d="M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
     refresh: '<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/>',
     link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
@@ -68,7 +70,7 @@
   };
   function readJSON(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
   let S = load();
-  const UI = { collapsed: localStorage.getItem(KEY + '.sb') === '1', tab: localStorage.getItem(KEY + '.tab') || 'job', sub: {}, filter: { owner: '', milestone: '' }, fin: { biz: '', type: '', month: '' },
+  const UI = { pinned: localStorage.getItem(KEY + '.pin') === '1', tab: localStorage.getItem(KEY + '.tab') || 'job', sub: {}, filter: { owner: '', milestone: '' }, fin: { biz: '', type: '', month: '' },
     finSub: localStorage.getItem(KEY + '.finSub') || 'dashboard', finPeriod: '', ftx: { q: '', scope: '', type: '', source: '', category: '', sub: '' }, subsAll: false };
 
   function load() {
@@ -196,11 +198,10 @@
     let el = $('#signin');
     if (!el) { el = document.createElement('div'); el.id = 'signin'; el.className = 'signin'; document.body.appendChild(el); }
     el.innerHTML = `<div class="card signin-card">
-        <div class="brand-mark logo"><img src="img/logo.svg?v=3" alt="BF"></div>
+        <div class="signin-photo"><img src="img/me.jpg?v=1" alt="Belal T. Fares"></div>
         <div><h1>Belal T. Fares</h1><div class="muted">Command center</div></div>
         <div id="gsi-btn" class="gsi-btn"></div>
         <p class="signin-error" role="alert">${esc(msg || '')}</p>
-        <div class="small muted signin-note">${ic('lock')} Approved Google accounts only. Your data stays in your Google Drive.</div>
       </div>`;
     if (!CLOUD) {
       $('#gsi-btn').innerHTML = `<div class="signin-pending">${ic('cloud')}<div><b>Not connected to Google Drive yet</b><span>Sign-in opens here once the connector setup is finished.</span></div></div>`;
@@ -428,11 +429,30 @@
     ] },
   };
 
+  /* ---------------- sidebar: auto-hidden, opens when the pointer rests on the left edge ---------------- */
+  const WIDE = window.matchMedia('(min-width: 1081px)');
+  const PEEK_DELAY = 350, HIDE_DELAY = 280;
+  function bindSidebarPeek() {
+    const app = $('.app'), edge = $('.sb-edge'), sb = $('#sidebar');
+    let openT = 0, hideT = 0;
+    const can = () => !app.classList.contains('sb-pinned') && window.matchMedia('(hover: hover)').matches;
+    edge.addEventListener('mouseenter', () => { if (!can()) return; clearTimeout(hideT); openT = setTimeout(() => app.classList.add('sb-peek'), PEEK_DELAY); });
+    edge.addEventListener('mouseleave', () => clearTimeout(openT));
+    sb.addEventListener('mouseenter', () => clearTimeout(hideT));
+    sb.addEventListener('mouseleave', (e) => {
+      if (!app.classList.contains('sb-peek')) return;
+      if (e.relatedTarget && edge.contains(e.relatedTarget)) return;
+      hideT = setTimeout(() => app.classList.remove('sb-peek'), HIDE_DELAY);
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') app.classList.remove('sb-peek', 'sb-open'); });
+    WIDE.addEventListener('change', () => render());
+  }
+
   /* ---------------- render: shell ---------------- */
   function render() {
     applyMonitors();
     document.documentElement.dataset.theme = S.settings.theme;
-    $('.app').classList.toggle('sb-collapsed', UI.collapsed);
+    $('.app').classList.toggle('sb-pinned', UI.pinned && WIDE.matches);
     renderSidebar(); renderTopbar(); renderContent();
     $('#tooltip').classList.remove('show'); // the element under the pointer was just replaced
   }
@@ -477,7 +497,7 @@
           <button class="icon-btn" data-act="settings" title="Settings" aria-label="Settings">${ic('gear')}</button>
           <button class="icon-btn" data-act="export" title="Export backup" aria-label="Export backup">${ic('down')}</button>
           <button class="icon-btn" data-act="import" title="Import backup" aria-label="Import backup">${ic('up')}</button>
-          <button class="icon-btn collapse-btn" data-act="collapse" title="${UI.collapsed ? 'Expand' : 'Collapse'} sidebar" aria-label="${UI.collapsed ? 'Expand' : 'Collapse'} sidebar">${ic('chevron')}</button>
+          <button class="icon-btn pin-btn ${UI.pinned ? 'on' : ''}" data-act="pin" title="${UI.pinned ? 'Auto-hide the sidebar' : 'Keep the sidebar open'}" aria-label="${UI.pinned ? 'Auto-hide the sidebar' : 'Keep the sidebar open'}" aria-pressed="${UI.pinned}">${ic('pin')}</button>
         </div>
       </div>`;
   }
@@ -571,6 +591,7 @@
             ${b.partner ? `<span class="pill">${ic('users')} ${esc(b.partner)} · ${b.share === '' || b.share == null ? 'share to be agreed' : `my share ${b.share}%`}</span>` : ''}
             ${work ? `<span class="pill">${ic('clock')} ${nextMeet ? `Next meeting: ${esc(nextMeet.title)} · ${fmtDate(nextMeet.date)}${nextMeet.time ? ' ' + esc(meetTime(nextMeet)) : ''}` : 'No meeting scheduled'}</span>` : `<span class="pill">${ic('flag')} Next: ${nextMsTxt}</span>`}
             ${b.budget ? `<span class="pill ${spent > b.budget ? 'bad' : ''}">${ic('wallet')} ${money(spent, undefined, 1)} / ${money(b.budget, undefined, 1)}</span>` : ''}
+            ${isMastered(b.id) ? monPill(b) : ''}
           </div>
         </div>
         <div class="hero-actions">
@@ -580,7 +601,6 @@
           <button class="icon-btn" data-act="edit-biz" title="Edit business">${ic('edit')}</button>
         </div>
       </section>
-      ${isMastered(b.id) ? monBar(b) : ''}
       <nav class="subtabs">${subs.map(([k, l]) => `<button class="subtab ${sub === k ? 'active' : ''}" data-act="sub" data-id="${k}">${l}${counts[k] ? `<span class="c">${counts[k]}</span>` : ''}</button>`).join('')}</nav>
       ${({ overview: work ? workOverview : overviewView, milestones: milestonesView, actions: actionsView, decisions: decisionsView, log: logView, deps: depsView, team: teamView,
         meetings: meetingsView, questions: questionsView, people: peopleView, knowledge: knowledgeView, plan: planView })[sub](b, m)}`;
@@ -855,6 +875,30 @@
       ${isUpcoming(m) ? '<span class="pill info">Upcoming</span>' : ''}</div>`;
   }
 
+  /* ---- filter bar shared by the Monitoring Unit views: search + dropdowns, remembered per view ---- */
+  UI.wf = readJSON(KEY + '.wf') || {};
+  const wfOf = (scope) => (UI.wf[scope] = UI.wf[scope] || {});
+  const wfSave = () => { try { localStorage.setItem(KEY + '.wf', JSON.stringify(UI.wf)); } catch (e) { /* memory only */ } };
+  const wq = (scope, ...texts) => {
+    const q = String(wfOf(scope).q || '').trim().toLowerCase(); if (!q) return true;
+    const hay = texts.flat().map((x) => String(x ?? '')).join(' ').toLowerCase();
+    return q.split(/\s+/).every((w) => hay.includes(w));
+  };
+  const uniqOf = (list) => [...new Set(list.map((x) => String(x ?? '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  /** fields: [key, label, options] where an option is a value or [value, label] */
+  function filterBar(scope, fields, shown, total, placeholder) {
+    const f = wfOf(scope), active = (f.q ? 1 : 0) + fields.filter(([k]) => f[k]).length;
+    return `<div class="filters" role="search">
+      <label class="fsearch">${ic('search')}<input class="input" type="search" data-wq="${scope}" value="${esc(f.q || '')}" placeholder="${esc(placeholder || 'Search…')}" autocomplete="off" aria-label="Search"></label>
+      ${fields.filter(([, , opts]) => opts.length).map(([k, label, opts]) => `<select class="input ${f[k] ? 'on' : ''}" data-wf="${scope}:${k}" aria-label="${esc(label)}"><option value="">${esc(label)}</option>${opts.map((o) => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}" ${f[k] === v ? 'selected' : ''}>${esc(l)}</option>`; }).join('')}</select>`).join('')}
+      <span class="fcount">${shown === total ? `${total} shown` : `<b>${shown}</b> of ${total}`}</span>
+      ${active ? `<button class="btn sm ghost" data-act="wf-clear" data-id="${scope}">${ic('x')} Clear</button>` : ''}
+    </div>`;
+  }
+  const noMatch = (scope) => `<div class="nomatch">${ic('search')}<b>Nothing matches these filters</b><button class="btn sm" data-act="wf-clear" data-id="${scope}">Clear filters</button></div>`;
+  /** a count pill that toggles a filter */
+  const fpill = (scope, k, v, label, cls = '') => `<button class="pill pill-btn ${cls} ${wfOf(scope)[k] === v ? 'sel' : ''}" data-act="wf-set" data-id="${esc(scope + ':' + k + ':' + v)}">${label}</button>`;
+
   function workOverview(b, m) {
     const t = todayISO(), meets = meetingsOf(b.id), up = meets.filter(isUpcoming).reverse(), past = meets.filter((x) => !isUpcoming(x));
     const qs = of('questions', b.id), openQ = qs.filter((q) => q.status === 'open');
@@ -913,46 +957,60 @@
   }
 
   function meetingsView(b) {
-    const ms = meetingsOf(b.id), up = ms.filter(isUpcoming).reverse(), past = ms.filter((x) => !isUpcoming(x));
+    const sc = 'meet', f = wfOf(sc), all = meetingsOf(b.id), t = todayISO();
+    const ms = all.filter((m) => (!f.when || (f.when === 'up' ? isUpcoming(m) : f.when === 'held' ? !isUpcoming(m) : !isUpcoming(m) && m.date >= addDays(t, -30)))
+      && (!f.kind || m.kind === f.kind) && (!f.who || meetingWho(m).includes(f.who))
+      && wq(sc, m.title, m.notes, m.place, m.kind, meetingWho(m), m.guests));
+    const up = ms.filter(isUpcoming).reverse(), past = ms.filter((x) => !isUpcoming(x));
     return `<div class="section-head"><h3>Meetings & minutes</h3><div class="tools"><button class="btn primary" data-act="add" data-type="meeting">${ic('plus')} Meeting</button></div></div>
-      ${up.length ? `<h4 class="grp">Upcoming</h4><div class="mlist">${up.map(meetingCard).join('')}</div>` : ''}
-      ${past.length ? `<h4 class="grp">Held</h4><div class="mlist">${past.map(meetingCard).join('')}</div>` : ''}
-      ${ms.length ? '' : '<div class="empty"><strong>No meetings yet</strong>Log each meeting with date, time, attendees and minutes, then add its actions, decisions and questions.</div>'}`;
+      ${all.length ? filterBar(sc, [['when', 'Any time', [['up', 'Upcoming'], ['held', 'Held'], ['30', 'Held in the last 30 days']]], ['kind', 'All types', uniqOf(all.map((m) => m.kind))], ['who', 'Anyone attending', uniqOf(all.flatMap(meetingWho))]], ms.length, all.length, 'Search titles, minutes, people…') : ''}
+      ${up.length ? `<h4 class="grp">Upcoming <span>${up.length}</span></h4><div class="mlist">${up.map(meetingCard).join('')}</div>` : ''}
+      ${past.length ? `<h4 class="grp">Held <span>${past.length}</span></h4><div class="mlist">${past.map(meetingCard).join('')}</div>` : ''}
+      ${all.length ? (ms.length ? '' : noMatch(sc)) : '<div class="empty"><strong>No meetings yet</strong>Log each meeting with date, time, attendees and minutes, then add its actions, decisions and questions.</div>'}`;
   }
 
   function questionsView(b) {
-    const qs = of('questions', b.id).sort((x, y) => (x.status !== 'open') - (y.status !== 'open') || (y.raised || '').localeCompare(x.raised || ''));
-    return `<div class="section-head"><h3>Open questions</h3><div class="tools"><button class="btn primary" data-act="add" data-type="question">${ic('plus')} Question</button></div></div>
-      ${qs.length ? `<div class="card"><div class="list">${qs.map((q) => { const mt = S.meetings.find((x) => x.id === q.meetingId); return `<div class="row" style="${q.status !== 'open' ? 'opacity:.7' : ''}">${qPill(q.status)}
+    const sc = 'qs', f = wfOf(sc), all = of('questions', b.id);
+    const qs = all.filter((q) => (!f.status || q.status === f.status) && (!f.ask || q.askTo === f.ask) && wq(sc, q.title, q.answer, q.askTo))
+      .sort((x, y) => (x.status !== 'open') - (y.status !== 'open') || (y.raised || '').localeCompare(x.raised || ''));
+    const n = (s) => all.filter((q) => q.status === s).length;
+    return `<div class="section-head"><h3>Questions</h3><div class="tools">${[['open', 'Open', 'warn'], ['answered', 'Answered', 'good'], ['dropped', 'Dropped', '']].filter(([k]) => n(k)).map(([k, l, c]) => fpill(sc, 'status', k, `${l} · ${n(k)}`, c)).join('')}<button class="btn primary" data-act="add" data-type="question">${ic('plus')} Question</button></div></div>
+      ${all.length ? filterBar(sc, [['status', 'Any status', [['open', 'Open'], ['answered', 'Answered'], ['dropped', 'Dropped']]], ['ask', 'Anyone to ask', uniqOf(all.map((q) => q.askTo))]], qs.length, all.length, 'Search questions and answers…') : ''}
+      ${qs.length ? `<div class="card"><div class="list">${qs.map((q) => { const mt = S.meetings.find((x) => x.id === q.meetingId); return `<div class="row q-row ${q.status}">${qPill(q.status)}
         <div class="grow"><div class="title">${esc(q.title)}</div><div class="meta">${q.askTo ? `<span>ask ${esc(q.askTo)}</span>` : ''}<span>raised ${fmtDate(q.raised)}</span>${mt ? `<span>from ${esc(mt.title)}</span>` : ''}${q.answeredOn ? `<span>answered ${fmtDate(q.answeredOn)}</span>` : ''}</div>
         ${q.answer ? `<div class="answer">${esc(q.answer)}</div>` : ''}</div>
         <div class="row-actions"><button class="icon-btn" data-act="edit" data-type="question" data-id="${q.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="question" data-id="${q.id}" aria-label="Delete">${ic('trash')}</button></div></div>`; }).join('')}</div></div>`
-        : '<div class="empty"><strong>No questions</strong>Track what you still need to find out, and who can answer it.</div>'}
+        : all.length ? noMatch(sc) : '<div class="empty"><strong>No questions</strong>Track what you still need to find out, and who can answer it.</div>'}
       ${b.sheet ? '<p class="small muted mt">The plan sheet\'s own open items are in Data & models → Open items.</p>' : ''}`;
   }
 
   function peopleView(b) {
-    const ps = of('people', b.id).sort((x, y) => (x.side === 'team' ? 0 : 1) - (y.side === 'team' ? 0 : 1));
+    const sc = 'ppl', f = wfOf(sc), all = of('people', b.id);
     const sideL = { team: 'Our team', client: 'Client', other: 'Other' };
+    const ps = all.filter((p) => (!f.side || p.side === f.side) && (!f.org || p.org === f.org) && (!f.squad || p.squad === f.squad) && wq(sc, p.name, p.role, p.org, p.squad, p.notes, p.contact))
+      .sort((x, y) => (x.side === 'team' ? 0 : 1) - (y.side === 'team' ? 0 : 1));
     return `<div class="section-head"><h3>People & access</h3><div class="tools"><button class="btn" data-act="add" data-type="person" data-side="team">${ic('plus')} Team member</button><button class="btn primary" data-act="add" data-type="person" data-side="client">${ic('plus')} Stakeholder</button></div></div>
       <div class="card"><div class="card-head"><h3>Access & onboarding</h3><span class="sub">per team member</span></div>${accMatrix(b.id)}</div>
-      <div class="card mt"><div class="card-head"><h3>Directory</h3><span class="sub">${ps.length} people</span></div>
+      <div class="card mt"><div class="card-head"><h3>Directory</h3><span class="sub">${all.length} people</span></div>
+        ${all.length ? filterBar(sc, [['side', 'Any side', Object.entries(sideL).filter(([k]) => all.some((p) => p.side === k))], ['org', 'Any organisation', uniqOf(all.map((p) => p.org))], ['squad', 'Any squad', uniqOf(all.map((p) => p.squad))]], ps.length, all.length, 'Search names, roles, notes…') : ''}
         <div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Side</th><th>Role</th><th>Squad / org</th><th class="r">Open actions</th><th>Last met</th><th></th></tr></thead><tbody>
         ${ps.length ? ps.map((p) => { const open = S.actions.filter((a) => a.biz === b.id && a.owner === p.name && !isDone(a)).length; const lm = lastMet(p); return `<tr>
           <td><div class="flex"><span class="avatar">${initials(p.name)}</span><div><b>${esc(p.name)}</b>${p.notes ? `<div class="small muted">${esc(p.notes)}</div>` : ''}</div></div></td>
           <td><span class="pill ${p.side === 'team' ? 'info' : ''}">${esc(sideL[p.side] || '—')}</span></td><td>${esc(p.role || '')}</td><td>${esc([p.squad, p.org].filter(Boolean).join(' · '))}</td>
           <td class="r num">${open || ''}</td><td class="num">${lm ? fmtDate(lm) : ''}</td>
-          <td class="r" style="white-space:nowrap"><span class="row-actions"><button class="icon-btn" data-act="edit" data-type="person" data-id="${p.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="person" data-id="${p.id}" aria-label="Delete">${ic('trash')}</button></span></td></tr>`; }).join('') : '<tr><td colspan="7" class="muted">No people yet.</td></tr>'}
+          <td class="r" style="white-space:nowrap"><span class="row-actions"><button class="icon-btn" data-act="edit" data-type="person" data-id="${p.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="person" data-id="${p.id}" aria-label="Delete">${ic('trash')}</button></span></td></tr>`; }).join('') : `<tr><td colspan="7">${all.length ? noMatch(sc) : '<span class="muted">No people yet.</span>'}</td></tr>`}
         </tbody></table></div></div>`;
   }
 
   function knowledgeView(b) {
-    const ns = of('notes', b.id);
-    return `<div class="section-head"><h3>Knowledge</h3><div class="tools"><button class="btn primary" data-act="add" data-type="note">${ic('plus')} Note</button></div></div>
-      ${ns.length ? NOTE_KINDS.map(([k, l]) => { const list = ns.filter((n) => (n.kind || 'context') === k).sort((x, y) => (y.date || '').localeCompare(x.date || '')); return list.length ? `<h4 class="grp">${l}</h4><div class="kgrid">${list.map((n) => `<div class="card note ${k}">
+    const sc = 'kn', f = wfOf(sc), all = of('notes', b.id);
+    const ns = all.filter((n) => (!f.kind || (n.kind || 'context') === f.kind) && wq(sc, n.title, n.body));
+    return `<div class="section-head"><h3>Knowledge</h3><div class="tools">${NOTE_KINDS.filter(([k]) => all.some((n) => (n.kind || 'context') === k)).map(([k, l]) => fpill(sc, 'kind', k, `${l} · ${all.filter((n) => (n.kind || 'context') === k).length}`)).join('')}<button class="btn primary" data-act="add" data-type="note">${ic('plus')} Note</button></div></div>
+      ${all.length ? filterBar(sc, [['kind', 'All sections', NOTE_KINDS.filter(([k]) => all.some((n) => (n.kind || 'context') === k))]], ns.length, all.length, 'Search notes…') : ''}
+      ${ns.length ? NOTE_KINDS.map(([k, l]) => { const list = ns.filter((n) => (n.kind || 'context') === k).sort((x, y) => (y.date || '').localeCompare(x.date || '')); return list.length ? `<h4 class="grp">${l} <span>${list.length}</span></h4><div class="kgrid">${list.map((n) => `<div class="card note ${k}">
           <div class="flex"><span class="mtitle">${esc(n.title)}</span><span class="spacer"></span><span class="row-actions"><button class="icon-btn" data-act="edit" data-type="note" data-id="${n.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="note" data-id="${n.id}" aria-label="Delete">${ic('trash')}</button></span></div>
           <div class="minutes">${esc(n.body || '')}</div>${n.date ? `<div class="small muted">${fmtDate(n.date)}</div>` : ''}</div>`).join('')}</div>` : ''; }).join('')
-        : '<div class="empty"><strong>No notes yet</strong>Keep context, use cases, systems and ideas here.</div>'}`;
+        : all.length ? noMatch(sc) : '<div class="empty"><strong>No notes yet</strong>Keep context, use cases, systems and ideas here.</div>'}`;
   }
 
   /* ---- monitoring sheet: the master copy of a work business, read live and read-only ---- */
@@ -1073,12 +1131,19 @@
     });
   }
 
-  function monBar(b) {
-    const P = monState(b.id), D = P.data, w = P.parsed?.warns || [];
-    return `<div class="src-bar ${P.error ? 'bad' : w.length ? 'warn' : ''}">${ic(P.error ? 'alert' : 'link')}
-      <span class="grow">${D?.sheets ? `From <b>${esc(D.name)}</b> · read ${relTime(D.readAt)}${P.loading ? ' · reading…' : ''}` : P.loading ? 'Reading the monitoring sheet…' : 'Not read yet: showing the last saved copy.'}${P.error ? ` · <span>${esc(P.error)}</span>` : ''} · read-only here, edit in Sheets</span>
-      ${w.length ? `<details><summary>${w.length} sheet check${w.length === 1 ? '' : 's'}</summary><ul>${w.slice(0, 40).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : D?.sheets ? '<span class="ok">sheet check passed</span>' : ''}
-    </div>`;
+  /** shown in the hero only when the sheet could not be read or has rows to fix */
+  function monPill(b) {
+    const P = monState(b.id), w = P.parsed?.warns || [];
+    if (P.error) return `<span class="pill bad" title="${esc(P.error)}">${ic('alert')} Monitoring sheet not read · showing the last copy</span>`;
+    return w.length ? `<button class="pill warn pill-btn" data-act="mon-checks" title="Rows in the monitoring sheet to fix">${ic('alert')} ${w.length} sheet check${w.length === 1 ? '' : 's'}</button>` : '';
+  }
+  function monChecks(biz) {
+    const w = monState(biz).parsed?.warns || [];
+    $('#modal-root').innerHTML = `<div class="overlay" data-act="close-modal-bg"><div class="modal">
+      <div class="modal-head"><h3>Sheet checks <span class="muted small">· ${esc(BIZ(biz)?.name)}</span></h3><button type="button" class="icon-btn" data-act="close-modal" aria-label="Close">${ic('x')}</button></div>
+      <div class="modal-body"><ul class="check-list">${w.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>
+      <div class="modal-foot">${monState(biz).data?.url ? `<a class="btn primary" href="${esc(monState(biz).data.url)}" target="_blank" rel="noopener">${ic('edit')} Edit in Sheets</a>` : ''}<button type="button" class="btn" data-act="close-modal">Close</button></div>
+    </div></div>`;
   }
 
   /* ---- plan sheet (read-only, live from Google Sheets through the connector) ---- */
@@ -1132,7 +1197,8 @@
     const open = t.rows.filter((r) => !isClosed(r.Status));
     return { open: open.length, high: open.filter((r) => /high/i.test(r.Priority || '')).length, total: t.rows.length };
   }
-  const stPill = (s) => { const c = /^(answered|done|validated|built|deployed|mapped|closed|resolved)$/i.test(s) ? 'good' : /block/i.test(s) ? 'bad' : /progress|discovery|requested|defined/i.test(s) ? 'info' : /^open$/i.test(s) ? 'warn' : ''; return s ? `<span class="pill ${c}">${esc(s)}</span>` : ''; };
+  const stCls = (s) => /^(answered|done|validated|built|deployed|mapped|closed|resolved)$/i.test(s) ? 'good' : /block/i.test(s) ? 'bad' : /progress|discovery|requested|defined/i.test(s) ? 'info' : /^open$/i.test(s) ? 'warn' : '';
+  const stPill = (s) => (s ? `<span class="pill ${stCls(s)}">${esc(s)}</span>` : '');
   const mTags = (s) => esc(s).replace(/\bM\d\d\b/g, (x) => `<span class="mtag">${x}</span>`);
   const PLAN_SUBS = [['summary', 'Summary'], ['models', 'Models'], ['flow', 'Decision flow'], ['open', 'Open items'], ['tabs', 'All tabs']];
 
@@ -1146,7 +1212,7 @@
     const sub = UI.planSub || 'summary';
     const body = ({ summary: planSummary, models: planModels, flow: planFlow, open: planOpenItems, tabs: planTabs })[sub](D);
     return head + `<div class="plan-bar"><nav class="seg">${PLAN_SUBS.map(([k, l]) => `<button class="${sub === k ? 'on' : ''}" data-act="plan-sub" data-id="${k}">${l}</button>`).join('')}</nav>
-      <span class="small muted">${P.error ? `<span style="color:var(--bad)">${esc(P.error)}</span> · showing the last copy · ` : ''}read ${relTime(D.readAt)} · read-only, edit in Sheets</span></div>${body}`;
+      ${P.error ? `<span class="small" style="color:var(--bad)">${esc(P.error)} · showing the last copy</span>` : ''}</div>${body}`;
   }
 
   function planSummary(D) {
@@ -1170,47 +1236,63 @@
   function planModels(D) {
     const t = tableAt(planSheet(D, /model.?catalog/i)?.values, 'Model ID');
     if (!t) return '<div class="empty">No Model_Catalog table found (header "Model ID").</div>';
-    const ph = {}; t.rows.forEach((r) => { const k = (r.Phase || '?').slice(0, 2).toUpperCase(); ph[k] = (ph[k] || 0) + 1; });
+    const sc = 'pm', f = wfOf(sc), phaseOf = (r) => (r.Phase || '?').slice(0, 2).toUpperCase();
+    const rows = t.rows.filter((r) => (!f.phase || phaseOf(r) === f.phase) && (!f.status || (r.Status || '—') === f.status) && (!f.owner || r.Owner === f.owner)
+      && (!f.stage || r['Decision-engine stage'] === f.stage) && (!f.serving || r['Serving mode'] === f.serving) && wq(sc, Object.values(r)));
+    const ph = {}; t.rows.forEach((r) => { ph[phaseOf(r)] = (ph[phaseOf(r)] || 0) + 1; });
     const st = {}; t.rows.forEach((r) => { st[r.Status || '—'] = (st[r.Status || '—'] || 0) + 1; });
-    return `<div class="flex wrap mb"><span class="small muted">${t.rows.length} models ·</span>${Object.entries(ph).sort().map(([k, n]) => `<span class="pill phase ${k.toLowerCase()}">${esc(k)} · ${n}</span>`).join('')}<span class="spacer"></span>${Object.entries(st).map(([k, n]) => `${stPill(k)}<span class="small muted">${n}</span>`).join(' ')}</div>
-      <div class="card"><div class="table-wrap"><table class="tbl models"><thead><tr><th>ID</th><th>Model</th><th>Engine stage</th><th>Phase</th><th>Serving</th><th>Owner</th><th>Status</th></tr></thead><tbody>
-      ${t.rows.map((r) => `<tr><td><span class="mtag">${esc(r['Model ID'])}</span></td><td><b>${esc(r.Model)}</b><div class="small muted">${esc(r.Purpose || '')}</div>${r.Approach ? `<div class="small">${esc(r.Approach)}</div>` : ''}</td>
+    return `<div class="flex wrap mb quick-pills"><span class="small muted">Phase</span>${Object.entries(ph).sort().map(([k, n]) => fpill(sc, 'phase', k, `${esc(k)} · ${n}`, `phase ${k.toLowerCase()}`)).join('')}
+        <span class="sep"></span><span class="small muted">Status</span>${Object.entries(st).map(([k, n]) => fpill(sc, 'status', k, `${esc(k)} · ${n}`, stCls(k))).join('')}</div>
+      ${filterBar(sc, [['phase', 'Any phase', Object.keys(ph).sort()], ['status', 'Any status', Object.keys(st)], ['stage', 'Any engine stage', uniqOf(t.rows.map((r) => r['Decision-engine stage']))], ['serving', 'Any serving mode', uniqOf(t.rows.map((r) => r['Serving mode']))], ['owner', 'Any owner', uniqOf(t.rows.map((r) => r.Owner))]], rows.length, t.rows.length, 'Search models, purpose, approach…')}
+      ${rows.length ? `<div class="card"><div class="table-wrap"><table class="tbl models"><thead><tr><th>ID</th><th>Model</th><th>Engine stage</th><th>Phase</th><th>Serving</th><th>Owner</th><th>Status</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td><span class="mtag">${esc(r['Model ID'])}</span></td><td><b>${esc(r.Model)}</b><div class="small muted">${esc(r.Purpose || '')}</div>${r.Approach ? `<div class="small">${esc(r.Approach)}</div>` : ''}</td>
         <td>${esc(r['Decision-engine stage'] || '')}</td><td><span class="pill phase ${(r.Phase || '').slice(0, 2).toLowerCase()}">${esc(r.Phase || '')}</span></td><td class="small">${esc(r['Serving mode'] || '')}</td><td>${esc(r.Owner || '')}</td><td>${stPill(r.Status || '')}</td></tr>`).join('')}
-      </tbody></table></div></div>`;
+      </tbody></table></div></div>` : noMatch(sc)}`;
   }
 
   function planFlow(D) {
     const t = tableAt(planSheet(D, /decision.?flow/i)?.values, 'Step');
     if (!t) return '<div class="empty">No Decision_Flow table found (header "Step").</div>';
-    return `<div class="flow">${t.rows.map((r) => `<div class="card fstep"><div class="fnum">${esc(r.Step)}</div><div class="grow">
+    const sc = 'pf', f = wfOf(sc), tags = (r) => String(r['Models / inputs'] || '').match(/\bM\d\d\b/g) || [];
+    const rows = t.rows.filter((r) => (!f.model || tags(r).includes(f.model)) && wq(sc, Object.values(r)));
+    return `${filterBar(sc, [['model', 'Any model', uniqOf(t.rows.flatMap(tags))]], rows.length, t.rows.length, 'Search stages, outputs, fallbacks…')}
+      ${rows.length ? `<div class="flow">${rows.map((r) => `<div class="card fstep"><div class="fnum">${esc(r.Step)}</div><div class="grow">
         <div class="mtitle">${esc(r.Stage || '')}</div><div class="small">${esc(r['What happens'] || '')}</div>
-        <div class="fmeta">${r['Models / inputs'] ? `<span><b>Uses</b> ${mTags(r['Models / inputs'])}</span>` : ''}${r.Output ? `<span><b>Output</b> ${esc(r.Output)}</span>` : ''}${r['Fallback if not ready'] ? `<span><b>Fallback</b> ${esc(r['Fallback if not ready'])}</span>` : ''}</div></div></div>`).join('')}</div>`;
+        <div class="fmeta">${r['Models / inputs'] ? `<span><b>Uses</b> ${mTags(r['Models / inputs'])}</span>` : ''}${r.Output ? `<span><b>Output</b> ${esc(r.Output)}</span>` : ''}${r['Fallback if not ready'] ? `<span><b>Fallback</b> ${esc(r['Fallback if not ready'])}</span>` : ''}</div></div></div>`).join('')}</div>` : noMatch(sc)}`;
   }
 
   function planOpenItems(D) {
     const t = tableAt(planSheet(D, /open.?items/i)?.values, 'ID');
     if (!t) return '<div class="empty">No Open_Items table found (header "ID").</div>';
-    const f = UI.planF = UI.planF || { status: '', priority: '', from: '' };
-    const uniq = (k) => [...new Set(t.rows.map((r) => r[k]).filter(Boolean))].sort();
+    const sc = 'po', f = wfOf(sc);
     const fromOf = (r) => String(r['Needed from'] || '').split('/').map((s) => s.trim()).filter(Boolean);
-    const froms = [...new Set(t.rows.flatMap(fromOf))].sort();
-    const rows = t.rows.filter((r) => (!f.status || r.Status === f.status) && (!f.priority || r.Priority === f.priority) && (!f.from || fromOf(r).includes(f.from)));
-    const sel = (k, label, list) => `<select class="input" data-plan="${k}"><option value="">${label}</option>${list.map((x) => `<option ${f[k] === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
-    return `<div class="flex wrap mb">${sel('status', 'All statuses', uniq('Status'))}${sel('priority', 'All priorities', uniq('Priority'))}${sel('from', 'Needed from: anyone', froms)}<span class="spacer"></span><span class="small muted">${rows.length} of ${t.rows.length}</span></div>
-      <div class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th>ID</th><th>Question</th><th>Needed from</th><th>Priority</th><th>Status</th><th>Answer / decision</th></tr></thead><tbody>
+    const rows = t.rows.filter((r) => (!f.status || r.Status === f.status) && (!f.priority || r.Priority === f.priority) && (!f.from || fromOf(r).includes(f.from)) && (!f.topic || r.Topic === f.topic) && wq(sc, Object.values(r)));
+    const open = t.rows.filter((r) => !isClosed(r.Status)), hi = open.filter((r) => /high/i.test(r.Priority || ''));
+    return `<div class="flex wrap mb quick-pills">${fpill(sc, 'priority', 'High', `High priority · ${t.rows.filter((r) => r.Priority === 'High').length}`, 'bad')}${uniqOf(t.rows.map((r) => r.Status)).map((s) => fpill(sc, 'status', s, `${esc(s)} · ${t.rows.filter((r) => r.Status === s).length}`, stCls(s))).join('')}<span class="spacer"></span><span class="small muted">${open.length} open · ${hi.length} high priority</span></div>
+      ${filterBar(sc, [['status', 'Any status', uniqOf(t.rows.map((r) => r.Status))], ['priority', 'Any priority', uniqOf(t.rows.map((r) => r.Priority))], ['from', 'Needed from: anyone', uniqOf(t.rows.flatMap(fromOf))], ['topic', 'Any topic', uniqOf(t.rows.map((r) => r.Topic))]], rows.length, t.rows.length, 'Search questions, answers…')}
+      ${rows.length ? `<div class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th>ID</th><th>Question</th><th>Needed from</th><th>Priority</th><th>Status</th><th>Answer / decision</th></tr></thead><tbody>
       ${rows.map((r) => `<tr><td class="num"><b>${esc(r.ID)}</b><div class="small muted">${esc(r.Topic || '')}</div></td><td>${esc(r.Question || '')}${r['Why it matters'] ? `<div class="small muted">${esc(r['Why it matters'])}</div>` : ''}</td>
         <td class="small">${esc(r['Needed from'] || '')}</td><td><span class="pill ${/high/i.test(r.Priority) ? 'bad' : /medium/i.test(r.Priority) ? 'warn' : ''}">${esc(r.Priority || '')}</span></td><td>${stPill(r.Status || '')}</td>
-        <td class="small">${esc(r['Answer / decision'] || '')}${r['Date answered'] ? `<div class="muted">${esc(r['Date answered'])}</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Nothing matches.</td></tr>'}
-      </tbody></table></div></div>`;
+        <td class="small">${esc(r['Answer / decision'] || '')}${r['Date answered'] ? `<div class="muted">${esc(r['Date answered'])}</div>` : ''}</td></tr>`).join('')}
+      </tbody></table></div></div>` : noMatch(sc)}`;
   }
 
   function planTabs(D) {
     const titles = D.sheets.map((s) => s.title), cur = titles.includes(UI.planTab) ? UI.planTab : titles[0];
     const s = D.sheets.find((x) => x.title === cur);
-    const rows = (s?.values || []).filter((r) => r.some((v) => String(v).trim())).slice(0, 400);
-    const w = Math.max(1, ...rows.map((r) => { let n = r.length; while (n && !String(r[n - 1]).trim()) n--; return n; }));
-    return `<div class="flex wrap mb"><select class="input" data-plan="tab">${titles.map((x) => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><span class="small muted">${rows.length} rows with data · values as displayed in Sheets</span></div>
-      <div class="card"><div class="table-wrap raw"><table class="tbl"><tbody>${rows.map((r) => `<tr>${Array.from({ length: w }, (_, j) => `<td>${esc(r[j] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
+    const all = (s?.values || []).filter((r) => r.some((v) => String(v).trim()));
+    const w = Math.max(1, ...all.map((r) => { let n = r.length; while (n && !String(r[n - 1]).trim()) n--; return n; }));
+    // the header row: the first of the top rows that fills at least half the columns
+    const hIdx = all.slice(0, 15).findIndex((r) => r.filter((v) => String(v).trim()).length >= Math.max(2, Math.ceil(w / 2)));
+    const head = hIdx >= 0 ? all[hIdx].map((v) => String(v).trim()) : [];
+    const sc = 'pt', f = wfOf(sc), col = head.indexOf(f.col);
+    const body = all.slice(hIdx + 1);
+    const rows = body.filter((r) => (col < 0 || !f.val || String(r[col] ?? '').trim() === f.val) && wq(sc, r));
+    const shown = [...(hIdx >= 0 ? all.slice(0, hIdx + 1) : []), ...rows].slice(0, 400);
+    return `<div class="flex wrap mb"><select class="input" data-plan="tab" aria-label="Sheet tab">${titles.map((x) => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><span class="small muted">values as displayed in Sheets</span></div>
+      ${filterBar(sc, [['col', 'Filter a column…', head.filter(Boolean)], ...(col >= 0 ? [['val', `Any ${head[col]}`, uniqOf(body.map((r) => r[col])).slice(0, 300)]] : [])], rows.length, body.length, `Search ${cur}…`)}
+      <div class="card"><div class="table-wrap raw"><table class="tbl"><tbody>${shown.map((r, i) => `<tr class="${i === hIdx ? 'hrow' : ''}">${Array.from({ length: w }, (_, j) => `<td>${esc(r[j] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
+      ${rows.length ? '' : noMatch(sc)}`;
   }
 
   /* ---------------- charts ---------------- */
@@ -1291,14 +1373,21 @@
     const M = finModel();
     const src = S.fin && S.fin.source;
     const showPeriod = M && (sub === 'dashboard' || sub === 'tx');
-    const head = `<section class="card fin-head">
-        <div class="fin-title"><span class="fin-icon">${ic('wallet')}</span>
-          <div style="min-width:0"><h2>Financial Manager</h2>
-            ${src ? `<a class="fin-src" href="${esc(src.url)}" target="_blank" rel="noopener" title="Open the sheet · last read ${esc(new Date(src.importedAt).toLocaleString('en-GB'))}">${ic('file')}<span>${esc(src.name)} · read-only · read ${relTime(src.importedAt)}</span></a>` : '<span class="fin-src">Fin Tracking · read-only</span>'}
-          </div></div>
-        <div class="fin-actions">
+    const used = M ? M.per.used : null, alerts = M ? M.per.categories.filter((c) => c.status === 'over' && c.spent > 0).length : 0;
+    const head = `<section class="card hero fin-hero">
+        ${used == null ? '' : ring(Math.round(used * 100), 60, 6, 'used', '%', used > 1 ? 'var(--bad)' : used >= 0.85 ? 'var(--warn)' : 'var(--biz)')}
+        <div style="min-width:0">
+          <h2 class="hero-title"><span class="hero-mark" style="--c:var(--s6)">${ic('wallet')}</span>Financial Manager</h2>
+          <div class="tagline">Budget, spending, savings and wealth</div>
+          <div class="hero-meta">
+            ${M ? `<span class="pill ${alerts ? 'bad' : 'good'}">${ic(alerts ? 'alert' : 'check')} ${alerts ? `${alerts} ${alerts === 1 ? 'category' : 'categories'} over budget` : 'All categories within budget'}</span>
+            ${showPeriod ? '' : `<span class="pill">${ic('clock')} ${periodLabel(M.per)}</span>`}` : ''}
+          </div>
+        </div>
+        <div class="hero-actions">
           ${showPeriod ? periodSwitch(M.per) : ''}
-          ${S.fin ? `<button class="btn" data-act="fin-refresh" title="Re-read the sheet from Drive">${ic('refresh')}<span class="lbl">Refresh</span></button>` : ''}
+          ${src ? `<a class="btn" href="${esc(src.url)}" target="_blank" rel="noopener" title="Open ${esc(src.name)} · last read ${esc(new Date(src.importedAt).toLocaleString('en-GB'))}">${ic('file')} Open sheet</a>` : ''}
+          ${S.fin ? `<button class="btn" data-act="fin-refresh" title="Re-read the sheet from Drive">${ic('refresh')} Refresh</button>` : ''}
         </div>
       </section>
       <nav class="subtabs">${FIN_SUBS.map(([k, l]) => `<button class="subtab ${sub === k ? 'active' : ''}" data-act="fin-sub" data-id="${k}">${l}${k === 'tx' && M ? `<span class="c">${M.per.tx.length}</span>` : ''}</button>`).join('')}</nav>`;
@@ -1750,8 +1839,8 @@
     switch (act) {
       case 'menu': $('.app').classList.add('sb-open'); break;
       case 'close-menu': $('.app').classList.remove('sb-open'); break;
-      case 'collapse': UI.collapsed = !UI.collapsed; localStorage.setItem(KEY + '.sb', UI.collapsed ? '1' : '0'); render(); break;
-      case 'tab': $('.app').classList.remove('sb-open'); UI.tab = id; UI.filter = { owner: '', milestone: '' }; localStorage.setItem(KEY + '.tab', id); render(); $('#content').scrollTop = 0; break;
+      case 'pin': UI.pinned = !UI.pinned; localStorage.setItem(KEY + '.pin', UI.pinned ? '1' : '0'); $('.app').classList.remove('sb-peek', 'sb-open'); render(); break;
+      case 'tab': $('.app').classList.remove('sb-open', 'sb-peek'); UI.tab = id; UI.filter = { owner: '', milestone: '' }; localStorage.setItem(KEY + '.tab', id); render(); $('#content').scrollTop = 0; break;
       case 'sub': UI.sub[UI.tab] = id; renderContent(); $('.subtab.active')?.scrollIntoView({ block: 'nearest', inline: 'center' }); break;
       case 'add': { const d = {}; if (t.dataset.ms) d.milestoneId = t.dataset.ms; if (t.dataset.meeting) d.meetingId = t.dataset.meeting; if (t.dataset.side) d.side = t.dataset.side; openForm(type, null, d); break; }
       case 'acc': {
@@ -1764,6 +1853,9 @@
       case 'plan-sub': UI.planSub = id; renderContent(); break;
       case 'plan-refresh': loadPlan(UI.tab, true); break;
       case 'mon-refresh': loadMonitor(UI.tab, true); break;
+      case 'mon-checks': monChecks(UI.tab); break;
+      case 'wf-clear': UI.wf[id] = {}; wfSave(); renderContent(); break;
+      case 'wf-set': { const [sc, k, ...v] = id.split(':'), f = wfOf(sc), val = v.join(':'); f[k] = f[k] === val ? '' : val; if (k === 'col') delete f.val; wfSave(); renderContent(); break; }
       case 'edit': { const item = S[SCHEMA[type].coll].find((x) => x.id === id); if (item) openForm(type, item); break; }
       case 'edit-biz': openForm('biz', BIZ(UI.tab)); break;
       case 'settings': $('.app').classList.remove('sb-open'); openForm('settings'); break;
@@ -1823,7 +1915,8 @@
     const t = e.target;
     if (t.dataset.filter) { UI.filter[t.dataset.filter] = t.value; renderContent(); }
     if (t.dataset.fin) { UI.fin[t.dataset.fin] = t.value; renderContent(); }
-    if (t.dataset.plan) { if (t.dataset.plan === 'tab') UI.planTab = t.value; else { UI.planF = UI.planF || {}; UI.planF[t.dataset.plan] = t.value; } renderContent(); }
+    if (t.dataset.plan === 'tab') { UI.planTab = t.value; const pt = wfOf('pt'); delete pt.col; delete pt.val; wfSave(); renderContent(); }
+    if (t.dataset.wf) { const [sc, k] = t.dataset.wf.split(':'); const f = wfOf(sc); f[k] = t.value; if (k === 'col') delete f.val; wfSave(); renderContent(); }
     if (t.dataset.ftx && t.dataset.ftx !== 'q') { UI.ftx[t.dataset.ftx] = t.value; if (t.dataset.ftx === 'category') UI.ftx.sub = ''; renderContent(); }
     if (t.id === 'timer-biz') { S.timer.biz = t.value; save(); }
     if (t.id === 'import-file' && t.files[0]) {
@@ -1854,8 +1947,19 @@
     }
   });
 
+  let wqT = 0;
   document.addEventListener('input', (e) => {
     const t = e.target;
+    if (t.dataset.wq) {
+      const sc = t.dataset.wq; clearTimeout(wqT);
+      wqT = setTimeout(() => {
+        const el = $(`[data-wq="${sc}"]`); if (!el) return;
+        wfOf(sc).q = el.value; wfSave();
+        const pos = el.selectionStart; renderContent();
+        const n = $(`[data-wq="${sc}"]`); if (n) { n.focus(); n.setSelectionRange(pos, pos); }
+      }, 160);
+      return;
+    }
     if (t.dataset.ftx !== 'q') return;
     UI.ftx.q = t.value;
     const pos = t.selectionStart;
@@ -1937,6 +2041,7 @@
     download(`bpu-transactions-${todayISO()}.csv`, '﻿' + [head.join(','), ...lines].join('\n'), 'text/csv');
   }
 
+  bindSidebarPeek();
   if (!CLOUD) showSignIn('');
   else if (Cloud.session) { render(); bootstrap(); }
   else showSignIn();
