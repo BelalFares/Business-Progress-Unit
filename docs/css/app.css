@@ -1524,3 +1524,32 @@ h4.grp span { display: inline-grid; place-items: center; min-width: 18px; height
 a.tel { color: inherit; text-decoration: none; border-bottom: 1px dotted var(--border-strong); white-space: nowrap; }
 a.tel:hover { color: var(--accent); border-bottom-color: var(--accent); }
 .fac-card .mtag { flex: none; }
+
+/* ---------- operations: structure (sections, grouped tab bar), editing ---------- */
+.subtabs.grouped { align-items: center; }
+.subtab-group { flex: none; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); padding: 0 6px 0 8px; }
+.subtab-group:first-child { padding-left: 4px; }
+.sec-title { display: flex; align-items: center; gap: 10px; margin: 26px 0 12px; flex-wrap: wrap; }
+.sec-title:first-child { margin-top: 2px; }
+.sec-title h3 { margin: 0; font-size: 16px; }
+.sec-title small { color: var(--text-muted); font-size: 12px; }
+.sec-title .st-ic { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; flex: none;
+  color: var(--biz, var(--accent)); background: color-mix(in srgb, var(--biz, var(--accent)) 13%, transparent); }
+.sec-title .st-ic svg { width: 15px; height: 15px; }
+.ops-head { align-items: flex-end; }
+.ops-head h3 { margin: 0 0 2px; }
+.ops-head .tools, .card-head .flex { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.icon-btn.ops-ed { padding: 3px; opacity: .5; vertical-align: middle; }
+.icon-btn.ops-ed svg { width: 14px; height: 14px; }
+tr:hover .icon-btn.ops-ed, .line-ed:hover .icon-btn.ops-ed, .card:hover .icon-btn.ops-ed, .icon-btn.ops-ed:focus-visible { opacity: 1; }
+@media (hover: none) { .icon-btn.ops-ed { opacity: .8; } }
+.tbl td.act { width: 1%; white-space: nowrap; }
+.tbl td.act .btn { margin-right: 2px; }
+.line-ed { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+button.sz { font: inherit; color: inherit; cursor: pointer; transition: transform .12s, box-shadow .12s; }
+button.sz:hover { box-shadow: 0 0 0 2px color-mix(in srgb, var(--biz, var(--accent)) 35%, transparent); }
+.sizes .btn.sz-add { padding: 3px 8px; min-height: 0; font-size: 12px; border-style: dashed; }
+.ops-note { flex-direction: row !important; align-items: flex-start; gap: 8px !important; background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 10px; padding: 10px 12px; font-size: 12.5px; color: var(--text-secondary); }
+.ops-note svg { width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--accent); }
+.ops-auto .small { line-height: 1.6; }

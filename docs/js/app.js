@@ -549,7 +549,7 @@
       { k: 'wa', label: 'Brand colour', help: 'Hex, e.g. #3366FF. The page takes this colour.' },
       { k: 'wb', label: 'Second colour', help: 'Hex. Text and logo tile on the banner.' },
       { k: 'world', label: 'Motif', type: 'select', options: opt(WORLDS), full: 1 },
-      { k: 'status', label: 'Stage', type: 'select', options: opt(['Idea', 'Planning', 'Setup', 'Launched', 'Operating', 'Paused']) },
+      { k: 'status', label: 'Stage', type: 'select', options: opt(['Idea', 'Planning', 'Setup', 'Building', 'Launched', 'Operating', 'Paused']) },
       { k: 'startDate', label: 'Start date', type: 'date' },
       { k: 'partner', label: 'Partner (if any)' },
       { k: 'share', label: 'My ownership %', type: 'number' },
@@ -1006,7 +1006,7 @@
           <button class="icon-btn" data-act="edit-biz" title="Edit business" aria-label="Edit business">${ic('edit')}</button>
         </div>
       </section>
-      <nav class="subtabs">${subs.map(([k, l]) => `${ops && k === 'milestones' ? '<span class="subtab-sep" aria-hidden="true"></span>' : ''}<button class="subtab ${sub === k ? 'active' : ''}" data-act="sub" data-id="${k}">${l}${counts[k] ? `<span class="c ${k === 'production' ? 'bad' : ''}">${counts[k]}</span>` : ''}</button>`).join('')}</nav>
+      <nav class="subtabs ${ops ? 'grouped' : ''}">${subs.map(([k, l]) => `${ops && k === 'overview' ? '<span class="subtab-group">Operations</span>' : ''}${ops && k === 'milestones' ? '<span class="subtab-sep" aria-hidden="true"></span><span class="subtab-group">Tracking</span>' : ''}<button class="subtab ${sub === k ? 'active' : ''}" data-act="sub" data-id="${k}">${l}${counts[k] ? `<span class="c ${k === 'production' ? 'bad' : ''}">${counts[k]}</span>` : ''}</button>`).join('')}</nav>
       ${({ overview: work ? workOverview : ops ? opsOverview : overviewView, milestones: milestonesView, actions: actionsView, decisions: decisionsView, log: logView, deps: depsView, team: teamView,
         meetings: meetingsView, questions: questionsView, people: peopleView, knowledge: knowledgeView, plan: planView,
         sales: opsSales, products: opsProducts, production: opsProduction, materials: opsMaterials, money: opsMoney, partners: opsPartners })[sub](b, m)}`;
@@ -1637,7 +1637,8 @@
     const tab = (name) => (D.sheets || []).find((s) => s.title.trim().toLowerCase() === name.toLowerCase());
     STORE_TABS.forEach(([name, coll, idh, cols]) => {
       recs[coll] = [];
-      const s = tab(name); if (!s) { warns.push(`No "${name}" tab.`); return; }
+      // a tab the sheet does not have is left out: the business keeps its own records of it, and nothing is written there
+      const s = tab(name); if (!s) { recs[coll] = null; const n = of(coll, biz).length; if (n) warns.push(`No "${name}" tab: its ${n} record${n === 1 ? '' : 's'} stay in the app only.`); return; }
       const v = s.values || [], h = v.findIndex((r) => monTxt(r[0]) === idh);
       if (h < 0) { warns.push(`${name}: header "${idh}" not found in column A.`); return; }
       const head = v[h].map(monTxt);
@@ -1667,8 +1668,8 @@
         recs[coll].push(r);
       }
     });
-    const ms = new Set(recs.milestones.map((m) => m.id)), as = new Set(recs.actions.map((a) => a.id));
-    recs.actions.forEach((a) => {
+    const ms = new Set((recs.milestones || []).map((m) => m.id)), as = new Set((recs.actions || []).map((a) => a.id));
+    (recs.actions || []).forEach((a) => {
       if (a.milestoneId && !ms.has(a.milestoneId)) { warns.push(`Actions: ${a.id} points to milestone ${a.milestoneId}, which is not in Milestones.`); a.milestoneId = ''; }
       a.deps = a.deps.filter((d) => as.has(d) || (warns.push(`Actions: ${a.id} depends on ${d}, which is not in Actions.`), false));
       if (a.status === 'done' && !a.doneAt) a.doneAt = a.created || todayISO();
@@ -1693,7 +1694,7 @@
       // A newly linked sheet that is still empty (headers only) takes the records the business already has,
       // instead of wiping them: they are all written into it. Only the first read of a link can do this,
       // so rows you later delete in the sheet stay deleted.
-      const blank = STORE_TABS.every(([, c]) => !parsed.recs[c].length) && !Object.values(parsed.kv).some((v) => v !== '' && v != null);
+      const blank = STORE_TABS.every(([, c]) => !parsed.recs[c]?.length) && !Object.values(parsed.kv).some((v) => v !== '' && v != null);
       const mine = STORE_TABS.reduce((s, [, c]) => s + of(c, biz).length, 0);
       if (blank && mine && b.storeSeen !== b.store) {
         b.storeSeen = b.store;
@@ -1712,7 +1713,7 @@
   /** puts the sheet's records in place of the business's own (and remembers them as the sheet's state) */
   function applyStore(biz) {
     const P = storeState(biz), { recs, kv } = P.parsed;
-    STORE_TABS.forEach(([, coll]) => { S[coll] = S[coll].filter((x) => x.biz !== biz).concat(recs[coll]); });
+    STORE_TABS.forEach(([, coll]) => { if (recs[coll]) S[coll] = S[coll].filter((x) => x.biz !== biz).concat(recs[coll]); });
     const b = BIZ(biz); Object.entries(kv).forEach(([k, v]) => { if (k !== 'name' || v) b[k] = v; });
     P.base = storeRows(biz); P.snap = snapStore(biz);
     saveLocal(); if (CLOUD) queuePush();
@@ -1746,7 +1747,9 @@
     const P = storeState(biz);
     if (P.writing) { P.again = true; return; }
     const cur = storeRows(biz), snap = snapStore(biz), base = P.base, ops = [];
+    const has = new Set((P.data?.sheets || []).map((x) => x.title.trim().toLowerCase()));
     STORE_TABS.forEach(([tab, , idh]) => {
+      if (P.data && !has.has(tab.toLowerCase())) return; // not in this sheet: never written
       const a = base[tab] || {}, c = cur[tab] || {};
       const upserts = Object.keys(c).filter((id) => JSON.stringify(c[id]) !== JSON.stringify(a[id])).map((id) => c[id]);
       const deletes = Object.keys(a).filter((id) => !c[id]);
@@ -1861,10 +1864,11 @@
       const head = v[h].map(monTxt), rows = [];
       T[name].head = head;
       for (let i = h + 1; i < v.length; i++) {
-        const r = v[i] || [], o = { _row: i + 1 };
+        const r = v[i] || [], o = { _row: i + 1, _ex: [r[0] ?? '', r[1] ?? ''] };
         head.forEach((k, j) => { if (k) o[k] = r[j] ?? ''; });
         if (keep(o)) rows.push(o);
       }
+      T[name].rows = rows;
       return rows;
     };
     // a row counts once it has one of these filled (template rows hold only formulas that give 0)
@@ -1917,7 +1921,13 @@
     // links between tabs that do not resolve
     production.forEach((p) => { if (p.pid && !prodById.has(p.pid)) warns.push(`Production ${p.id}: product ${p.pid} is not in Products.`); if (p.fid && factories.length && !facName.has(p.fid)) warns.push(`Production ${p.id}: factory ${p.fid} is not in Factories.`); });
     materials.forEach((m) => { if (m.sid && suppliers.length && !supName.has(m.sid)) warns.push(`Materials ${m.id}: supplier ${m.sid} is not in Suppliers.`); });
-    return { warns, T, dash, monthly, products, lowAt, production, sales, warehouse, materials, purchases, expenses, suppliers, factories, supName, facName, prodById };
+    // every record knows its sheet row, so the app can edit it in place
+    [['Products', products], ['Suppliers', suppliers], ['Factories', factories], ['Production', production], ['Sales', sales], ['Warehouse', warehouse], ['Materials', materials], ['Purchases', purchases], ['Expenses', expenses]]
+      .forEach(([t, arr]) => arr.forEach((x, k) => { const r = T[t]?.rows?.[k]; if (r) { x.row = r._row; x.ex = r._ex; } }));
+    // the Dashboard counts unpaid rows; the amounts are the plain sums of those rows (Partial counts as not fully paid)
+    const owing = (xs) => xs.filter((x) => /unpaid|partial/i.test(x.pay));
+    const unpaid = { purchases: sumBy(owing(purchases), (p) => p.total), purchasesN: owing(purchases).length, expenses: sumBy(owing(expenses), (e) => e.amount), expensesN: owing(expenses).length };
+    return { warns, T, dash, unpaid, monthly, products, lowAt, production, sales, warehouse, materials, purchases, expenses, suppliers, factories, supName, facName, prodById };
   }
 
   /* ---- display helpers ---- */
@@ -1937,7 +1947,9 @@
     const url = opsState(b.id).data?.url, g = opsOf(b.id)?.T[tab]?.gid;
     return url ? `<a class="btn" href="${esc(url + (g != null ? '#gid=' + g : ''))}" target="_blank" rel="noopener">${ic('link')} ${esc(label)}</a>` : '';
   }
-  const opsHead = (b, title, tab, extra = '') => `<div class="section-head"><h3>${title}</h3><div class="tools">${extra}${opsLink(b, tab)}</div></div>`;
+  const opsHead = (b, title, tab, extra = '', sub = '') => `<div class="section-head ops-head"><div><h3>${title}</h3>${sub ? `<div class="small muted">${sub}</div>` : ''}</div><div class="tools">${extra}${opsLink(b, tab)}</div></div>`;
+  const addBtn = (tab, label, pre, cls = 'primary') => `<button class="btn sm ${cls}" data-act="ops-add" data-tab="${esc(tab)}" ${pre ? `data-pre="${esc(JSON.stringify(pre))}"` : ''}>${ic('plus')} ${esc(label)}</button>`;
+  const editBtn = (tab, row, title = 'Edit') => (row ? `<button class="icon-btn ops-ed" data-act="ops-edit" data-tab="${esc(tab)}" data-row="${row}" title="${esc(title)}" aria-label="${esc(title)}">${ic('edit')}</button>` : '');
   /** shown instead of a view while the sheet is being read or could not be read */
   function opsGate(b) {
     const P = opsState(b.id);
@@ -1980,8 +1992,9 @@
     if (noPrice.length) out.push({ sev: 'warn', title: `${plural(noPrice.length, 'product')} without a selling price`, sub: 'products', detail: 'Margin, revenue and stock plans need a price per size', track: `Set selling prices for ${plural(noPrice.length, 'product')}` });
     const gaps = O.products.length ? ['Fabric', 'Accessories', 'Packaging'].filter((k) => O.products.every((p) => !p.parts.find(([n]) => n === k)[1])) : [];
     if (gaps.length) out.push({ sev: 'info', title: `Unit cost leaves out ${listText(gaps).toLowerCase()}`, sub: 'products', detail: `No product has a ${gaps.join(' / ').toLowerCase()} cost yet, so cost per piece and stock value are understated`, track: `Fill ${listText(gaps).toLowerCase()} cost per product` });
-    if (d.unpaidPurchases > 0) out.push({ sev: 'warn', title: `Unpaid purchases: ${eM(d.unpaidPurchases)}`, sub: 'money', detail: 'Supplier invoices not marked Paid', track: 'Pay or settle unpaid supplier purchases' });
-    if (d.unpaidExpenses > 0) out.push({ sev: 'warn', title: `Unpaid expenses: ${eM(d.unpaidExpenses)}`, sub: 'money', detail: 'Expenses not marked Paid', track: 'Settle unpaid expenses' });
+    const U = O.unpaid;
+    if (U.purchasesN) out.push({ sev: 'warn', title: `${plural(U.purchasesN, 'purchase')} not fully paid: ${eM(U.purchases)}`, sub: 'money', detail: 'Supplier invoices marked Unpaid or Partial', track: 'Pay or settle unpaid supplier purchases' });
+    if (U.expensesN) out.push({ sev: 'warn', title: `${plural(U.expensesN, 'expense')} not fully paid: ${eM(U.expenses)}`, sub: 'money', detail: 'Expenses marked Unpaid or Partial', track: 'Settle unpaid expenses' });
     if (d.cod > 0) out.push({ sev: 'info', title: `Cash on delivery still to collect: ${eM(d.cod)}`, sub: 'sales', detail: `${plural(d.pending || 0, 'order')} shipped, cash not received yet`, track: 'Collect pending cash-on-delivery from the courier' });
     if (!O.sales.length) out.push({ sev: 'info', title: 'No sales recorded yet', sub: 'sales', detail: 'Orders entered in the Sales tab show up here, with revenue and profit' });
     const rank = { bad: 0, warn: 1, info: 2 };
@@ -2003,6 +2016,107 @@
     }).sort((a, c) => c.qty - a.qty);
   }
   function fbarRow(frac, color, tt) { return `<div class="fbar" ${tt ? `data-tt="${esc(tt)}"` : ''}><i style="width:${clamp(frac, 0, 1) * 100}%;background:${color}"></i></div>`; }
+
+  /* ---- editing the operations sheet: one row at a time, only the cells you type in (never a formula) ---- */
+  const OPS_OLD = 'Editing the operations sheet needs the latest connector: paste Code.gs into Apps Script and deploy a new version.';
+  async function opsSchema(biz) {
+    const P = opsState(biz);
+    if (P.schema) return P.schema;
+    if (!P.schemaP) P.schemaP = api('opsschema', { biz }).then((d) => (P.schema = d.tables || {})).finally(() => { P.schemaP = null; });
+    return P.schemaP;
+  }
+  // the columns a row cannot do without
+  const OPS_REQ = /^(product id|product name|qty|qty ordered|material id|material name|supplier name|factory name|item id|amount|category|order date)$/i;
+  const opsKind = (c) => (c.list ? 'list' : c.ref ? 'ref' : c.date || /date$/i.test(c.name) ? 'date'
+    : /qty|cost|price|amount|stock|level|discount|charged|fees|opening|value/i.test(c.name) ? 'num'
+    : /note|description|reason/i.test(c.name) ? 'long' : /phone/i.test(c.name) ? 'tel' : 'text');
+  const colIx = (L) => [...L].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+  /** a dropdown of another tab's IDs, each shown with its name (and size, colour or unit) */
+  function opsRefOptions(O, ref) {
+    const t = O.T[ref.tab]; if (!t?.head) return [];
+    const j = colIx(ref.col), key = t.head[j];
+    const extra = t.head.filter((h, k) => k !== j && (/name$/i.test(h) || /^(size|color|colour|unit)$/i.test(h))).slice(0, 3);
+    return (t.rows || []).map((r) => [monTxt(r[key]), [monTxt(r[key]), extra.map((h) => monTxt(r[h])).filter(Boolean).join(' ')].filter(Boolean).join(' · ')]).filter(([x]) => x);
+  }
+  /** add (row 0) or edit one row of a table of the operations sheet; pre fills (or, on an edit, proposes) values */
+  async function opsForm(biz, tab, row, pre = {}) {
+    const O = opsOf(biz); if (!O) return;
+    let sc, sc0;
+    try { sc0 = await opsSchema(biz); sc = sc0[tab]; } catch (e) { toast(/unknown action/i.test(e.message) ? OPS_OLD : e.message, true); return; }
+    if (!sc) { toast(`"${tab}" is not a table of the operations sheet.`, true); return; }
+    const raw = row ? O.T[tab]?.values?.[row - 1] || [] : [];
+    if (row && !raw.length) { toast('That row is no longer in the sheet: refresh.', true); return; }
+    const cell = (j) => raw[sc.c0 + j] ?? '';
+    const idCol = /\bID$/i.test(sc.cols[0].name) && !sc.cols[0].auto;
+    const fields = sc.cols.map((c, j) => ({ c, j, kind: opsKind(c) })).filter((f) => !f.c.auto && f.c.name);
+    const shown = (f, v) => (f.kind === 'date' ? (typeof v === 'number' ? monDate(v) : monTxt(v)) : v);
+    const before = (f) => (row ? shown(f, cell(f.j)) : '');
+    const start = (f) => (pre[f.c.name] !== undefined ? pre[f.c.name] : row ? before(f) : f.kind === 'date' && /^(order )?date$/i.test(f.c.name) ? todayISO() : '');
+    const ctl = (f) => {
+      const v = start(f), nm = `c${f.j}`;
+      if (f.j === 0 && idCol) return `<input class="input" value="${esc(row ? v : 'Next number, given by the sheet')}" disabled>`;
+      if (f.kind === 'list' || f.kind === 'ref') {
+        const opts = f.kind === 'list' ? f.c.list.map((x) => [x, x]) : opsRefOptions(O, f.c.ref), has = opts.some(([x]) => String(x) === String(v));
+        return `<select class="input" name="${nm}"><option value="">—</option>${!has && v !== '' ? `<option value="${esc(v)}" selected>${esc(v)}</option>` : ''}${opts.map(([x, l]) => `<option value="${esc(x)}" ${String(x) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+      }
+      if (f.kind === 'long') return `<textarea class="input" name="${nm}">${esc(v)}</textarea>`;
+      // an ID column with no dropdown in the sheet (a stock movement's Item ID): suggest every ID the other tables hold
+      if (f.j > 0 && /\bID$/i.test(f.c.name)) {
+        const ids = Object.entries(sc0).filter(([t, x]) => t !== tab && /\bID$/i.test(x.cols[0]?.name || '')).flatMap(([t, x]) => opsRefOptions(O, { tab: t, col: 'A' }).map(([id, l]) => [id, `${l} (${t})`]));
+        return `<input class="input" name="${nm}" list="dl-${nm}" value="${esc(v)}" autocomplete="off"><datalist id="dl-${nm}">${ids.map(([id, l]) => `<option value="${esc(id)}">${esc(l)}</option>`).join('')}</datalist>`;
+      }
+      return `<input class="input" name="${nm}" type="${({ num: 'number', date: 'date', tel: 'tel' })[f.kind] || 'text'}" ${f.kind === 'num' ? 'step="any"' : ''} value="${esc(v)}" autocomplete="off">`;
+    };
+    const autos = sc.cols.filter((c) => c.auto && c.name).map((c) => c.name);
+    const title = row ? `Edit ${esc(tab)} · ${esc(monTxt(cell(0)) || 'row ' + row)}` : `Add to ${esc(tab)}`;
+    $('#modal-root').innerHTML = `<div class="overlay" data-act="close-modal-bg"><form class="modal ops-modal" id="modal-form" novalidate>
+      <div class="modal-head"><h3>${title} <span class="muted small">· ${esc(BIZ(biz)?.name)}</span></h3><button type="button" class="icon-btn" data-act="close-modal" aria-label="Close">${ic('x')}</button></div>
+      <div class="modal-body">
+        ${O.T[tab]?.note ? `<div class="field full ops-note">${ic('info')}<span>${esc(O.T[tab].note)}</span></div>` : ''}
+        ${fields.map((f) => `<div class="field ${f.kind === 'long' ? 'full' : ''}"><label>${esc(f.c.name)}${OPS_REQ.test(f.c.name) ? ' *' : ''}</label>${ctl(f)}</div>`).join('')}
+        ${autos.length ? `<div class="field full ops-auto"><label>Worked out by the sheet</label><div class="small muted">${autos.map(esc).join(' · ')}</div></div>` : ''}
+      </div>
+      <div class="modal-foot">${row ? `<button type="button" class="btn danger left" data-clear>${ic('trash')} Clear row</button>` : ''}
+        <button type="button" class="btn" data-act="close-modal">Cancel</button><button class="btn primary">${row ? 'Save to sheet' : 'Add to sheet'}</button></div>
+    </form></div>`;
+    const form = $('#modal-form'), expect = row ? [cell(0), cell(1)] : null;
+    setTimeout(() => form.querySelector('select:not([disabled]),input:not([disabled]),textarea')?.focus(), 20);
+    form.querySelector('[data-clear]')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      if (!btn.dataset.sure) { btn.dataset.sure = '1'; btn.innerHTML = `${ic('alert')} Click again: empties this row's input cells`; return; }
+      opsSend(biz, { tab, row, expect, remove: true }, form);
+    });
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const values = {};
+      for (const f of fields) {
+        if (f.j === 0 && idCol) continue;
+        const el = form.elements[`c${f.j}`]; if (!el) continue;
+        let v = el.value.trim();
+        if (f.kind === 'num' && v !== '') { v = +v; if (!isFinite(v)) { el.classList.add('err'); el.focus(); toast(`${f.c.name}: a number, please`, true); return; } }
+        if (OPS_REQ.test(f.c.name) && v === '' && (!row || before(f) !== '')) { el.classList.add('err'); el.focus(); toast(`${f.c.name} is required`, true); return; }
+        if (row ? String(v) !== String(before(f)) : v !== '') values[f.c.name] = v;
+      }
+      if (row && !Object.keys(values).length) { closeModal(); return; }
+      opsSend(biz, { tab, row, expect, values }, form);
+    });
+  }
+  async function opsSend(biz, edit, form) {
+    const btns = form ? $$('button', form) : [];
+    btns.forEach((x) => { x.disabled = true; });
+    try {
+      const r = await api('opswrite', { biz, edit });
+      closeModal();
+      const what = `${edit.tab} ${r.id || 'row ' + r.row} ${r.how}`;
+      toast(`${what} in the operations sheet`);
+      audit(biz, `Operations sheet: ${what}${edit.values ? ' (' + Object.keys(edit.values).join(', ') + ')' : ''}`); save();
+      if (r.inserted) opsState(biz).schema = null; // the table grew: its end row changed
+      opsState(biz).at = 0; loadOps(biz);
+    } catch (e) {
+      if (!e.stale) toast(/unknown action/i.test(e.message) ? OPS_OLD : e.message, true);
+      btns.forEach((x) => { x.disabled = false; });
+    }
+  }
 
   /** Monthly: revenue next to money out (operating expenses + material purchases), one pair of bars per month */
   function opsMonthChart(O, kind = 'full') {
@@ -2027,34 +2141,32 @@
       }).join('')}</svg></div>`;
   }
 
-  /* ---- Overview ---- */
+  /* ---- Overview: operations (the operations sheet) above, business development (the business sheet) below ---- */
+  function secTitle(icon, title, src, url) {
+    return `<div class="sec-title"><span class="st-ic">${ic(icon)}</span><h3>${title}</h3><small>${src}</small><span class="spacer"></span>${url ? `<a class="btn sm ghost" href="${esc(url)}" target="_blank" rel="noopener">${ic('link')} Open sheet</a>` : ''}</div>`;
+  }
   function opsOverview(b, m) {
     const O = opsOf(b.id);
     if (!O) return opsGate(b) + `<div class="mt">${overviewView(b, m)}</div>`;
     const d = O.dash, alerts = opsAlerts(O), fl = factoryLoad(O), next = nextActions(b.id);
     const open = O.production.filter((p) => p.open), late = O.production.filter(prodLate);
-    const stockValue = (d.matValue || 0) + (d.finished || 0);
+    const outP = O.products.filter((p) => /out/i.test(p.status)).length;
+    const OS = opsState(b.id).data, BS = storeState(b.id).data;
+    const ms = of('milestones', b.id), msDone = ms.filter((x) => x.status === 'done').length;
     return `
+      ${secTitle('monitor', 'Operations', `live from ${esc(OS?.name || 'the operations sheet')}`, OS?.url)}
       <div class="grid kpis">
         ${kpi('Revenue (delivered)', eK(d.revenue), d.orders ? `${plural(d.orders, 'order')} · ${plural(d.units || 0, 'unit')}` : 'no delivered orders yet')}
-        ${kpi('Net profit', eK(d.net), d.margin != null && d.revenue ? `net margin ${pctOf(d.margin)}` : 'all time', signCls(d.net))}
+        ${kpi('Net profit', eK(d.net), d.revenue ? `net margin ${pctOf(d.margin)}` : 'all time, before any sale', signCls(d.net))}
         ${kpi('Money out', eK(d.out), `purchases ${eK(d.purchases)} · expenses ${eK(d.expenses)}`)}
-        ${kpi('Stock value', eK(stockValue), `materials ${eK(d.matValue)} · products ${eK(d.finished)}`)}
-        ${kpi('Open production', open.length, open.length ? `${n0(sumBy(open, (p) => p.qty - p.done))} units · ${late.length} overdue` : 'nothing in production', late.length ? 'alert' : '')}
-        ${kpi('Tracker', m.progress + '%', `${m.done} of ${plural(m.total, 'action')} done · ${m.overdue} overdue`, m.overdue ? 'warnv' : '')}
+        ${kpi('Stock value', eK((d.matValue || 0) + (d.finished || 0)), `materials ${eK(d.matValue)} · products ${eK(d.finished)}`)}
+        ${kpi('Open production', open.length, open.length ? `${n0(sumBy(open, (p) => p.qty - p.done))} units to receive · ${late.length} overdue` : 'nothing in production', late.length ? 'alert' : '')}
+        ${kpi('Out of stock', `${outP}<small> / ${O.products.length}</small>`, 'products (sizes)', outP ? 'warnv' : '')}
       </div>
       <div class="grid two-col mt">
-        <div class="stack">
-          <div class="card">
-            <div class="card-head"><h3>Needs attention</h3><span class="sub">from the operations sheet · Track adds it as an action</span></div>
-            <div class="list">${alerts.length ? alerts.map((a) => alertRow(b, a)).join('') : '<div class="muted small">Nothing needs attention: production, stock and payments are on track.</div>'}</div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h3>Next best actions</h3><span class="sub">unblocked · by urgency & priority</span></div>
-            <div class="list">${next.length ? next.map((a) => actionRow(a)).join('') : '<div class="empty"><strong>Nothing actionable</strong>Add an action, or Track an item above.</div>'}</div>
-            <form class="quick mt" data-form="quick-action"><input class="input" name="title" placeholder="Quick add a next step and press Enter…" autocomplete="off"><button class="btn primary">${ic('plus')}</button></form>
-          </div>
-          ${timeCard(b)}
+        <div class="card">
+          <div class="card-head"><h3>Needs attention</h3><span class="sub">worst first · Track turns it into an action</span></div>
+          <div class="list">${alerts.length ? alerts.map((a) => alertRow(b, a)).join('') : '<div class="muted small">Nothing needs attention: production, stock and payments are on track.</div>'}</div>
         </div>
         <div class="stack">
           <div class="card">
@@ -2068,6 +2180,27 @@
             <div class="card-head"><h3>Revenue and money out</h3><button class="btn sm ghost" data-act="sub" data-id="money">Money</button></div>
             ${opsMonthChart(O, 'half')}
           </div>
+        </div>
+      </div>
+      ${secTitle('flag', 'Business development', `tracked in ${esc(BS?.name || 'the business sheet')}`, BS?.url)}
+      <div class="grid kpis">
+        ${kpi('Progress', m.progress + '%', `${m.done} of ${plural(m.total, 'action')} done`)}
+        ${kpi('Open actions', m.open, `${m.overdue} overdue · ${m.blocked} blocked`, m.overdue ? 'warnv' : '')}
+        ${kpi('Milestones', `${msDone}<small> / ${ms.length}</small>`, m.nextMs ? `next: ${esc(m.nextMs.title)}` : 'none open')}
+        ${kpi('Decisions to make', m.pendingDecisions, 'pending')}
+        ${kpi('Waiting on', m.waiting, 'open dependencies', m.waiting ? 'warnv' : '')}
+        ${kpi('This week', fmtMin(m.weekMin), 'time logged and timed')}
+      </div>
+      <div class="grid two-col mt">
+        <div class="stack">
+          <div class="card">
+            <div class="card-head"><h3>Next best actions</h3><span class="sub">unblocked · by urgency & priority</span></div>
+            <div class="list">${next.length ? next.map((a) => actionRow(a)).join('') : '<div class="empty"><strong>Nothing actionable</strong>Add an action, or Track an item above.</div>'}</div>
+            <form class="quick mt" data-form="quick-action"><input class="input" name="title" placeholder="Quick add a next step and press Enter…" autocomplete="off"><button class="btn primary">${ic('plus')}</button></form>
+          </div>
+          ${timeCard(b)}
+        </div>
+        <div class="stack">
           ${roadmapCard(b)}
           ${waitingCard(b)}
         </div>
@@ -2078,7 +2211,7 @@
   function opsSales(b) {
     const O = opsOf(b.id); if (!O) return opsGate(b);
     const d = O.dash, sc = 'osl', f = wfOf(sc);
-    const head = opsHead(b, 'Sales', 'Sales') + `<div class="grid kpis">
+    const head = opsHead(b, 'Sales', 'Sales', addBtn('Sales', 'Order line'), 'One row per product in an order · only Delivered counts as a sale') + `<div class="grid kpis">
       ${kpi('Revenue (delivered)', eK(d.revenue), 'orders marked Delivered')}
       ${kpi('Orders delivered', n0(d.orders), `${plural(d.units || 0, 'unit')} sold`)}
       ${kpi('Average order', eK(d.aov), 'per delivered order')}
@@ -2086,7 +2219,7 @@
       ${kpi('Cash on delivery', eK(d.cod), `${plural(d.pending || 0, 'order')} pending delivery`, d.cod ? 'warnv' : '')}
       ${kpi('Return rate', pctOf(d.returns), 'of units')}
     </div>`;
-    if (!O.sales.length) return head + `<div class="empty mt"><strong>No orders yet</strong>${esc(O.T.Sales?.note || 'Orders entered in the Sales tab of the operations sheet show up here.')}</div>`;
+    if (!O.sales.length) return head + `<div class="empty mt"><strong>No orders yet</strong>Add the first order line here, or type it in the Sales tab of the sheet.<div class="mt">${addBtn('Sales', 'Order line')}</div></div>`;
     const orders = Object.values(groupBy(O.sales, (s) => s.order || `${s.date}·${s.pid}`)).map((ls) => ({
       order: ls[0].order, date: ls.map((x) => x.date).sort()[0], lines: ls, qty: sumBy(ls, (x) => x.qty), value: sumBy(ls, (x) => x.value), profit: sumBy(ls, (x) => x.profit),
       status: uniqOf(ls.map((x) => x.status)).join(' / '), method: uniqOf(ls.map((x) => x.method)).join(' / ') }));
@@ -2099,7 +2232,7 @@
         ${filterBar(sc, [['status', 'Any status', uniqOf(O.sales.map((x) => x.status))], ['method', 'Any payment', uniqOf(O.sales.map((x) => x.method))], ['product', 'Any product', uniqOf(O.sales.map((x) => x.name))]], shown.length, orders.length, 'Search orders, products…')}
         ${shown.length ? `<div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Date</th><th>Order</th><th>Items</th><th class="r">Units</th><th class="r">Value</th><th class="r">Profit</th><th>Payment</th><th>Status</th></tr></thead><tbody>
           ${shown.map((o) => `<tr><td class="num nowrap">${fmtDate(o.date)}</td><td><b>${esc(o.order || '—')}</b></td>
-            <td>${o.lines.map((x) => `<div>${esc(x.name)}${x.size ? ` <span class="muted">${esc(x.size)}</span>` : ''} × ${n0(x.qty)}</div>`).join('')}</td>
+            <td>${o.lines.map((x) => `<div class="line-ed">${esc(x.name)}${x.size ? ` <span class="muted">${esc(x.size)}</span>` : ''} × ${n0(x.qty)}${x.status && o.lines.length > 1 ? ` ${oPill(x.status)}` : ''}${editBtn('Sales', x.row, 'Edit this line')}</div>`).join('')}</td>
             <td class="r num">${n0(o.qty)}</td><td class="r num">${eM(o.value)}</td><td class="r num ${signCls(o.profit)}">${eM(o.profit)}</td><td class="small">${esc(o.method)}</td><td>${o.status.split(' / ').map(oPill).join(' ')}</td></tr>`).join('')}
         </tbody></table></div>` : noMatch(sc)}
       </div>
@@ -2119,7 +2252,7 @@
     const onOrder = (ps) => sumBy(ps, (p) => sumBy(openBy[p.id] || [], (x) => x.qty - x.done));
     const priced = all.filter((p) => p.priced).length, outN = all.filter((p) => st(p) === 'out').length, lowN = all.filter((p) => st(p) === 'low').length;
     const stTxt = { out: 'Out of stock', low: 'Low', ok: 'In stock' };
-    return opsHead(b, 'Products', 'Products') + `<div class="grid kpis">
+    return opsHead(b, 'Products', 'Products', addBtn('Products', 'Product'), 'One row per style and size · tap a size to edit it') + `<div class="grid kpis">
         ${kpi('Styles', uniqOf(all.map((p) => p.name)).length, `${plural(all.length, 'size')} (SKUs)`)}
         ${kpi('Units in stock', n0(d.inStock ?? sumBy(all, (p) => p.stock)), `${eK(d.finished ?? sumBy(all, (p) => p.value))} at cost`)}
         ${kpi('Out of stock', outN, `${lowN} low${O.lowAt != null ? ` · alert at ${n0(O.lowAt)} units` : ''}`, outN ? 'warnv' : '')}
@@ -2134,7 +2267,7 @@
         const parts = ['Fabric', 'Factory', 'Accessories', 'Packaging', 'Inbound shipping'].map((k) => [k, Math.max(...ps.map((p) => p.parts.find(([n]) => n === k)[1]))]).filter(([, v]) => v > 0);
         return `<div class="card style-card">
           <div class="flex"><span class="mtitle">${esc(p0.name)}</span><span class="spacer"></span>${p0.cat ? `<span class="pill">${esc(p0.cat)}</span>` : ''}</div>
-          <div class="sizes">${ps.map((p) => `<span class="sz ${st(p)}" data-tt="${esc(ttRows(`${p.name} · ${p.size || p.id}`, [['ID', p.id], ['In stock', n0(p.stock)], ['Status', p.status || '—'], ['Unit cost', eM(p.cost, 2)], ['Selling price', p.priced ? eM(p.price, 2) : 'not set'], ['On order', n0(sumBy(openBy[p.id] || [], (x) => x.qty - x.done))]]))}"><b>${esc(p.size || p.id)}</b><em class="num">${n0(p.stock)}</em></span>`).join('')}</div>
+          <div class="sizes">${ps.map((p) => `<button type="button" class="sz ${st(p)}" data-act="ops-edit" data-tab="Products" data-row="${p.row}" data-tt="${esc(ttRows(`${p.name} · ${p.size || p.id}`, [['ID', p.id], ['In stock', n0(p.stock)], ['Status', p.status || '—'], ['Unit cost', eM(p.cost, 2)], ['Selling price', p.priced ? eM(p.price, 2) : 'not set'], ['On order', n0(sumBy(openBy[p.id] || [], (x) => x.qty - x.done))]]))}"><b>${esc(p.size || p.id)}</b><em class="num">${n0(p.stock)}</em></button>`).join('')}${addBtn('Products', 'Size', { 'Product Name': p0.name, Category: p0.cat, Color: p0.color }, 'ghost sz-add')}</div>
           <div class="krow two"><span>Unit cost</span><b class="num">${range(ps.map((p) => p.cost))}</b></div>
           <div class="krow two"><span>Selling price</span><b class="num ${pr.length ? '' : 'muted'}">${pr.length ? range(pr.map((p) => p.price)) : 'not set'}</b></div>
           <div class="krow two"><span>Margin per piece</span><b class="num">${margin == null ? '—' : pctOf(margin)}</b></div>
@@ -2152,7 +2285,7 @@
     const nextDue = open.map((p) => p.due).filter(Boolean).sort()[0];
     const list = all.filter((p) => (!f.fac || p.fid === f.fac) && (!f.status || p.status === f.status) && (!f.late || prodLate(p)) && wq(sc, p.id, p.pid, p.name, p.size, O.facName.get(p.fid)));
     const groups = Object.entries(groupBy(list, (p) => p.fid));
-    return opsHead(b, 'Production', 'Production') + `<div class="grid kpis">
+    return opsHead(b, 'Production', 'Production', addBtn('Production', 'Production order'), 'Orders at the factories · enter Qty Completed when goods arrive: it is added to stock') + `<div class="grid kpis">
         ${kpi('Open orders', open.length, `${n0(sumBy(open, (p) => p.qty - p.done))} units still to receive`)}
         ${kpi('Units received', `${n0(done)}<small> / ${n0(qty)}</small>`, qty ? `${pctOf(done / qty)} of units ordered` : 'nothing ordered')}
         ${kpi('Open value', eK(d.openValue ?? sumBy(open, (p) => p.cost)), 'cost of open orders')}
@@ -2167,12 +2300,13 @@
             <div class="small muted">${esc([fc?.loc, fc?.contact].filter(Boolean).join(' · '))}${fc?.phone ? ' · ' + tel(fc.phone) : ''}</div></div>
             <div class="flex">${lt ? `<span class="pill bad">${lt} overdue</span>` : ''}<span class="small num muted">${n0(dn)} / ${n0(q)} units received</span></div></div>
           ${fbarRow(q ? dn / q : 0, lt ? 'var(--bad)' : 'var(--biz)')}
-          <div class="table-wrap mt"><table class="tbl ftbl"><thead><tr><th>Order</th><th>Product</th><th>Ordered</th><th>Due</th><th class="r">Qty</th><th class="w-bar">Received</th><th>Status</th><th class="r">Cost</th></tr></thead><tbody>
+          <div class="table-wrap mt"><table class="tbl ftbl"><thead><tr><th>Order</th><th>Product</th><th>Ordered</th><th>Due</th><th class="r">Qty</th><th class="w-bar">Received</th><th>Status</th><th class="r">Cost</th><th></th></tr></thead><tbody>
           ${ps.sort((a, c) => (a.due || '9').localeCompare(c.due || '9') || a.id.localeCompare(c.id)).map((p) => `<tr class="${prodLate(p) ? 'flag' : ''}"><td class="num"><b>${esc(p.id)}</b></td><td>${esc(p.name)}${p.size ? ` <span class="muted">${esc(p.size)}</span>` : ''}</td>
             <td class="num nowrap">${fmtDate(p.date)}</td><td class="num nowrap">${p.open ? dueText(p.due) : fmtDate(p.due)}</td><td class="r num">${n0(p.qty)}</td>
-            <td class="w-bar">${fbarRow(p.qty ? p.done / p.qty : 0, 'var(--good)', `${n0(p.done)} of ${n0(p.qty)} received`)}</td><td>${oPill(prodLate(p) ? 'Overdue' : p.status)}</td><td class="r num">${eM(p.cost)}</td></tr>`).join('')}
-          </tbody><tfoot><tr><td colspan="4"><b>${plural(ps.length, 'order')}</b></td><td class="r num"><b>${n0(q)}</b></td><td></td><td></td><td class="r num"><b>${eM(sumBy(ps, (p) => p.cost))}</b></td></tr></tfoot></table></div></div>`;
-      }).join('') : all.length ? noMatch(sc) : `<div class="empty"><strong>No production orders yet</strong>${esc(O.T.Production?.note || '')}</div>`}`;
+            <td class="w-bar">${fbarRow(p.qty ? p.done / p.qty : 0, 'var(--good)', `${n0(p.done)} of ${n0(p.qty)} received`)}</td><td>${oPill(prodLate(p) ? 'Overdue' : p.status)}</td><td class="r num">${eM(p.cost)}</td>
+            <td class="r nowrap act">${p.open ? `<button class="btn sm ghost" data-act="ops-receive" data-row="${p.row}" data-qty="${p.qty}" title="Record the goods received">${ic('check')} Receive</button>` : ''}${editBtn('Production', p.row)}</td></tr>`).join('')}
+          </tbody><tfoot><tr><td colspan="4"><b>${plural(ps.length, 'order')}</b></td><td class="r num"><b>${n0(q)}</b></td><td></td><td></td><td class="r num"><b>${eM(sumBy(ps, (p) => p.cost))}</b></td><td></td></tr></tfoot></table></div></div>`;
+      }).join('') : all.length ? noMatch(sc) : `<div class="empty"><strong>No production orders yet</strong>${esc(O.T.Production?.note || '')}<div class="mt">${addBtn('Production', 'Production order')}</div></div>`}`;
   }
 
   /* ---- Materials: stock by type, and manual warehouse movements ---- */
@@ -2182,25 +2316,25 @@
     const lowOut = all.filter((m) => /out|low/i.test(m.status));
     const list = all.filter((m) => (!f.type || m.type === f.type) && (!f.status || m.status === f.status) && (!f.sup || m.sid === f.sup) && wq(sc, m.id, m.name, m.type, O.supName.get(m.sid)));
     const groups = Object.entries(groupBy(list, (m) => m.type)).sort((a, c) => sumBy(c[1], (m) => m.value) - sumBy(a[1], (m) => m.value));
-    return opsHead(b, 'Materials', 'Materials', opsLink(b, 'Warehouse', 'Warehouse tab')) + `<div class="grid kpis">
+    return opsHead(b, 'Materials', 'Materials', addBtn('Materials', 'Material') + addBtn('Warehouse', 'Stock movement', null, ''), 'Fabric, accessories and packaging · purchases add to stock automatically') + `<div class="grid kpis">
         ${kpi('Materials', all.length, `${plural(uniqOf(all.map((m) => m.type)).length, 'type')} · ${plural(uniqOf(all.map((m) => m.sid)).length, 'supplier')}`)}
         ${kpi('Stock value', eK(d.matValue ?? sumBy(all, (m) => m.value)), 'at unit cost')}
         ${kpi('Low or out', d.lowMaterials ?? lowOut.length, lowOut.length ? esc(lowOut.slice(0, 2).map((m) => m.name.split(' - ')[0]).join(', ')) : 'all in stock', lowOut.length ? 'warnv' : '')}
         ${kpi('Bought', eK(d.purchases ?? sumBy(O.purchases, (p) => p.total)), plural(O.purchases.length, 'purchase line'))}
-        ${kpi('Unpaid purchases', eK(d.unpaidPurchases ?? 0), 'supplier invoices not paid', d.unpaidPurchases ? 'warnv' : '')}
+        ${kpi('Not fully paid', eK(O.unpaid.purchases), O.unpaid.purchasesN ? `${plural(O.unpaid.purchasesN, 'purchase')} Unpaid or Partial` : 'every purchase is paid', O.unpaid.purchasesN ? 'warnv' : '')}
         ${kpi('Warehouse moves', O.warehouse.length, 'manual stock changes')}
       </div>
       ${all.length ? filterBar(sc, [['type', 'Any type', uniqOf(all.map((m) => m.type))], ['status', 'Any status', uniqOf(all.map((m) => m.status))], ['sup', 'Any supplier', uniqOf(all.map((m) => m.sid)).map((id) => [id, O.supName.get(id) || id])]], list.length, all.length, 'Search materials…') : ''}
-      ${groups.length ? `<div class="card"><div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Material</th><th>Supplier</th><th class="r">Unit cost</th><th class="r">In stock</th><th class="r">Reorder at</th><th>Status</th><th class="r">Value</th></tr></thead>
-        ${groups.map(([type, ms]) => `<tbody><tr class="grp-row"><td colspan="6"><b>${esc(type)}</b> <span class="muted small">${ms.length}</span></td><td class="r num"><b>${eM(sumBy(ms, (m) => m.value))}</b></td></tr>
+      ${groups.length ? `<div class="card"><div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Material</th><th>Supplier</th><th class="r">Unit cost</th><th class="r">In stock</th><th class="r">Reorder at</th><th>Status</th><th class="r">Value</th><th></th></tr></thead>
+        ${groups.map(([type, ms]) => `<tbody><tr class="grp-row"><td colspan="6"><b>${esc(type)}</b> <span class="muted small">${ms.length}</span></td><td class="r num"><b>${eM(sumBy(ms, (m) => m.value))}</b></td><td></td></tr>
           ${ms.map((m) => `<tr class="${/out|low/i.test(m.status) ? 'flag' : ''}"><td>${esc(m.name)}<div class="small muted">${esc(m.id)}${m.date ? ' · since ' + fmtDate(m.date) : ''}</div></td><td>${esc(O.supName.get(m.sid) || m.sid)}</td>
             <td class="r num">${eM(m.unitCost, 2)}</td><td class="r num nowrap">${n0(m.qty)} <span class="muted small">${esc(m.unit)}</span></td><td class="r num">${m.reorder == null ? '<span class="muted">—</span>' : n0(m.reorder)}</td>
-            <td>${oPill(m.status)}</td><td class="r num">${eM(m.value)}</td></tr>`).join('')}</tbody>`).join('')}
+            <td>${oPill(m.status)}</td><td class="r num">${eM(m.value)}</td><td class="r act">${editBtn('Materials', m.row)}</td></tr>`).join('')}</tbody>`).join('')}
         </table></div></div>` : all.length ? noMatch(sc) : `<div class="empty"><strong>No materials yet</strong>${esc(O.T.Materials?.note || '')}</div>`}
-      <div class="card mt"><div class="card-head"><h3>Warehouse movements</h3><span class="sub">fabric sent to a factory, damage, samples, count corrections</span></div>
-        ${O.warehouse.length ? `<div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Date</th><th>Movement</th><th>Item</th><th>Type</th><th class="r">In</th><th class="r">Out</th><th class="r">Value change</th><th>Reason</th></tr></thead><tbody>
+      <div class="card mt"><div class="card-head"><div><h3>Warehouse movements</h3><div class="small muted">manual stock changes only: fabric sent to a factory, damage, samples, count corrections</div></div><div class="flex">${addBtn('Warehouse', 'Stock movement', null, '')}${opsLink(b, 'Warehouse', 'Warehouse tab')}</div></div>
+        ${O.warehouse.length ? `<div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Date</th><th>Movement</th><th>Item</th><th>Type</th><th class="r">In</th><th class="r">Out</th><th class="r">Value change</th><th>Reason</th><th></th></tr></thead><tbody>
           ${O.warehouse.slice().sort((a, c) => (c.date || '').localeCompare(a.date || '')).map((w) => `<tr><td class="num nowrap">${fmtDate(w.date)}</td><td class="num">${esc(w.id)}</td><td>${esc(w.name || w.item)}</td><td>${esc(w.type)}</td>
-            <td class="r num">${w.qin ? n0(w.qin) : ''}</td><td class="r num">${w.qout ? n0(w.qout) : ''}</td><td class="r num ${signCls(w.change)}">${w.change ? eM(w.change) : ''}</td><td class="small">${esc(w.reason)}</td></tr>`).join('')}
+            <td class="r num">${w.qin ? n0(w.qin) : ''}</td><td class="r num">${w.qout ? n0(w.qout) : ''}</td><td class="r num ${signCls(w.change)}">${w.change ? eM(w.change) : ''}</td><td class="small">${esc(w.reason)}</td><td class="r act">${editBtn('Warehouse', w.row)}</td></tr>`).join('')}
         </tbody></table></div>` : `<div class="muted small">${esc(O.T.Warehouse?.note || 'No manual stock changes yet.')}</div>`}</div>`;
   }
 
@@ -2223,10 +2357,10 @@
       const list = all.filter((e) => (!f.cat || e.cat === f.cat) && (!f.sub || e.sub === f.sub) && (!f.method || e.method === f.method) && (!f.pay || e.pay === f.pay) && wq(sc, e.id, e.cat, e.sub, e.desc, e.notes)).sort((a, c) => (c.date || '').localeCompare(a.date || ''));
       body = `<div class="fin-grid"><div class="card span-6"><div class="card-head"><h3>By category</h3><span class="sub">${eM(total)} in ${plural(all.length, 'expense')}</span></div>${hbars(byCat, byCat[0]?.[1])}</div>
         <div class="card span-6"><div class="card-head"><h3>By sub-category</h3>${opsLink(b, 'Expenses', 'Expenses tab')}</div><div class="scroll-y tall">${hbars(bySub, bySub[0]?.[1])}</div></div></div>
-        <div class="card mt">${all.length ? filterBar(sc, [['cat', 'Any category', uniqOf(all.map((e) => e.cat))], ['sub', 'Any sub-category', uniqOf(all.map((e) => e.sub))], ['method', 'Any method', uniqOf(all.map((e) => e.method))], ['pay', 'Any payment status', uniqOf(all.map((e) => e.pay))]], list.length, all.length, 'Search expenses…') : ''}
-          ${list.length ? `<div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Date</th><th>Expense</th><th>Category</th><th>Description</th><th>Method</th><th>Status</th><th class="r">Amount</th></tr></thead><tbody>
-            ${list.map((e) => `<tr><td class="num nowrap">${fmtDate(e.date)}</td><td class="num">${esc(e.id)}</td><td>${esc(e.cat)}${e.sub ? `<div class="small muted">${esc(e.sub)}</div>` : ''}</td><td>${esc(e.desc)}${e.notes ? `<div class="small muted">${esc(e.notes)}</div>` : ''}</td><td class="small">${esc(e.method)}</td><td>${oPill(e.pay)}</td><td class="r num">${eM(e.amount, 2)}</td></tr>`).join('')}
-          </tbody><tfoot><tr><td colspan="6"><b>Total shown</b></td><td class="r num"><b>${eM(sumBy(list, (e) => e.amount), 2)}</b></td></tr></tfoot></table></div>` : all.length ? noMatch(sc) : `<div class="muted small">${esc(O.T.Expenses?.note || 'No expenses yet.')}</div>`}</div>`;
+        <div class="card mt"><div class="card-head"><h3>Expenses</h3><div class="flex">${addBtn('Expenses', 'Expense')}</div></div>${all.length ? filterBar(sc, [['cat', 'Any category', uniqOf(all.map((e) => e.cat))], ['sub', 'Any sub-category', uniqOf(all.map((e) => e.sub))], ['method', 'Any method', uniqOf(all.map((e) => e.method))], ['pay', 'Any payment status', uniqOf(all.map((e) => e.pay))]], list.length, all.length, 'Search expenses…') : ''}
+          ${list.length ? `<div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Date</th><th>Expense</th><th>Category</th><th>Description</th><th>Method</th><th>Status</th><th class="r">Amount</th><th></th></tr></thead><tbody>
+            ${list.map((e) => `<tr><td class="num nowrap">${fmtDate(e.date)}</td><td class="num">${esc(e.id)}</td><td>${esc(e.cat)}${e.sub ? `<div class="small muted">${esc(e.sub)}</div>` : ''}</td><td>${esc(e.desc)}${e.notes ? `<div class="small muted">${esc(e.notes)}</div>` : ''}</td><td class="small">${esc(e.method)}</td><td>${oPill(e.pay)}</td><td class="r num">${eM(e.amount, 2)}</td><td class="r act">${editBtn('Expenses', e.row)}</td></tr>`).join('')}
+          </tbody><tfoot><tr><td colspan="6"><b>Total shown</b></td><td class="r num"><b>${eM(sumBy(list, (e) => e.amount), 2)}</b></td><td></td></tr></tfoot></table></div>` : all.length ? noMatch(sc) : `<div class="muted small">${esc(O.T.Expenses?.note || 'No expenses yet.')}</div>`}</div>`;
     } else {
       const sc = 'opu', f = wfOf(sc), all = O.purchases, total = sumBy(all, (p) => p.total);
       const bySup = Object.entries(groupBy(all, (p) => p.sid)).map(([k, ps]) => [O.supName.get(k) || k || '—', sumBy(ps, (p) => p.total), plural(ps.length, 'line')]).sort((a, c) => c[1] - a[1]);
@@ -2234,12 +2368,12 @@
       const list = all.filter((p) => (!f.sup || p.sid === f.sup) && (!f.pay || p.pay === f.pay) && wq(sc, p.id, p.name, p.notes, O.supName.get(p.sid))).sort((a, c) => (c.date || '').localeCompare(a.date || ''));
       body = `<div class="fin-grid"><div class="card span-6"><div class="card-head"><h3>By supplier</h3><span class="sub">${eM(total)} in ${plural(all.length, 'line')}</span></div><div class="scroll-y tall">${hbars(bySup, bySup[0]?.[1])}</div></div>
         <div class="card span-6"><div class="card-head"><h3>By material type</h3>${opsLink(b, 'Purchases', 'Purchases tab')}</div>${hbars(byType, byType[0]?.[1])}</div></div>
-        <div class="card mt">${all.length ? filterBar(sc, [['sup', 'Any supplier', uniqOf(all.map((p) => p.sid)).map((id) => [id, O.supName.get(id) || id])], ['pay', 'Any payment status', uniqOf(all.map((p) => p.pay))]], list.length, all.length, 'Search purchases…') : ''}
-          ${list.length ? `<div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Date</th><th>Purchase</th><th>Supplier</th><th>Material</th><th class="r">Qty</th><th class="r">Unit price</th><th>Status</th><th class="r">Total</th></tr></thead><tbody>
-            ${list.map((p) => `<tr><td class="num nowrap">${fmtDate(p.date)}</td><td class="num">${esc(p.id)}</td><td>${esc(O.supName.get(p.sid) || p.sid)}</td><td>${esc(p.name || p.mid)}${p.notes ? `<div class="small muted">${esc(p.notes)}</div>` : ''}</td><td class="r num">${n0(p.qty)}</td><td class="r num">${eM(p.price, 2)}</td><td>${oPill(p.pay)}</td><td class="r num">${eM(p.total, 2)}</td></tr>`).join('')}
-          </tbody><tfoot><tr><td colspan="7"><b>Total shown</b></td><td class="r num"><b>${eM(sumBy(list, (p) => p.total), 2)}</b></td></tr></tfoot></table></div>` : all.length ? noMatch(sc) : `<div class="muted small">${esc(O.T.Purchases?.note || 'No purchases yet.')}</div>`}</div>`;
+        <div class="card mt"><div class="card-head"><h3>Purchases</h3><div class="flex">${addBtn('Purchases', 'Purchase')}</div></div>${all.length ? filterBar(sc, [['sup', 'Any supplier', uniqOf(all.map((p) => p.sid)).map((id) => [id, O.supName.get(id) || id])], ['pay', 'Any payment status', uniqOf(all.map((p) => p.pay))]], list.length, all.length, 'Search purchases…') : ''}
+          ${list.length ? `<div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Date</th><th>Purchase</th><th>Supplier</th><th>Material</th><th class="r">Qty</th><th class="r">Unit price</th><th>Status</th><th class="r">Total</th><th></th></tr></thead><tbody>
+            ${list.map((p) => `<tr><td class="num nowrap">${fmtDate(p.date)}</td><td class="num">${esc(p.id)}</td><td>${esc(O.supName.get(p.sid) || p.sid)}</td><td>${esc(p.name || p.mid)}${p.notes ? `<div class="small muted">${esc(p.notes)}</div>` : ''}</td><td class="r num">${n0(p.qty)}</td><td class="r num">${eM(p.price, 2)}</td><td>${oPill(p.pay)}</td><td class="r num">${eM(p.total, 2)}</td><td class="r act">${editBtn('Purchases', p.row)}</td></tr>`).join('')}
+          </tbody><tfoot><tr><td colspan="7"><b>Total shown</b></td><td class="r num"><b>${eM(sumBy(list, (p) => p.total), 2)}</b></td><td></td></tr></tfoot></table></div>` : all.length ? noMatch(sc) : `<div class="muted small">${esc(O.T.Purchases?.note || 'No purchases yet.')}</div>`}</div>`;
     }
-    return opsHead(b, 'Money', 'Dashboard', '') + `<div class="grid kpis">
+    return opsHead(b, 'Money', 'Dashboard', '', 'Totals are the sheet\'s own Dashboard and Monthly figures') + `<div class="grid kpis">
         ${kpi('Money out', eK(d.out), 'purchases + expenses paid')}
         ${kpi('Material purchases', eK(d.purchases), 'fabric, accessories, packaging')}
         ${kpi('Expenses paid', eK(d.expenses), 'including production costs')}
@@ -2256,18 +2390,18 @@
     const sc = 'osp', f = wfOf(sc), fl = new Map(factoryLoad(O).map((x) => [x.fid, x]));
     const bought = groupBy(O.purchases, (p) => p.sid), mats = groupBy(O.materials, (m) => m.sid);
     const sups = O.suppliers.filter((s) => (!f.type || s.type === f.type) && (!f.loc || s.loc === f.loc) && (!f.used || (f.used === 'yes') === !!bought[s.id]) && wq(sc, s.id, s.name, s.type, s.note, s.loc, s.phone));
-    return opsHead(b, 'Factories', 'Factories') + `
+    return opsHead(b, 'Factories', 'Factories', addBtn('Factories', 'Factory'), 'Who makes the products, and what is on order with each') + `
       ${O.factories.length ? `<div class="cgrid">${O.factories.map((x) => { const L = fl.get(x.id); return `<div class="card mcard fac-card">
-        <div class="flex"><span class="avatar" style="width:34px;height:34px">${initials(x.name)}</span><div class="grow"><div class="mtitle">${esc(x.name)}</div><div class="small muted">${esc([x.loc, x.type].filter(Boolean).join(' · '))}</div></div><span class="mtag">${esc(x.id)}</span></div>
+        <div class="flex"><span class="avatar" style="width:34px;height:34px">${initials(x.name)}</span><div class="grow"><div class="mtitle">${esc(x.name)}</div><div class="small muted">${esc([x.loc, x.type].filter(Boolean).join(' · '))}</div></div><span class="mtag">${esc(x.id)}</span>${editBtn('Factories', x.row)}</div>
         <div class="small">${esc(x.contact || '')}${x.contact && x.phone ? ' · ' : ''}${tel(x.phone)}</div>
         ${x.notes ? `<div class="mdesc">${esc(x.notes)}</div>` : ''}
         ${L ? `<div class="flex small"><span class="pill">${plural(L.orders, 'order')}</span><span class="pill">${n0(L.done)} / ${n0(L.qty)} units</span>${L.late ? `<span class="pill bad">${L.late} overdue</span>` : ''}${L.value ? `<span class="pill">${eK(L.value)} open</span>` : ''}</div>` : '<div class="small muted">No production orders.</div>'}
       </div>`; }).join('')}</div>` : `<div class="empty"><strong>No factories yet</strong>${esc(O.T.Factories?.note || '')}</div>`}
-      <div class="section-head mt"><h3>Suppliers</h3><div class="tools">${opsLink(b, 'Suppliers')}</div></div>
+      ${opsHead(b, 'Suppliers', 'Suppliers', addBtn('Suppliers', 'Supplier'), 'Fabric, accessories and packaging · with what was bought from each').replace('section-head ops-head', 'section-head ops-head mt')}
       <div class="card">${O.suppliers.length ? filterBar(sc, [['type', 'Any material type', uniqOf(O.suppliers.map((s) => s.type))], ['loc', 'Any location', uniqOf(O.suppliers.map((s) => s.loc))], ['used', 'Bought from or not', [['yes', 'Bought from'], ['no', 'Not yet']]]], sups.length, O.suppliers.length, 'Search suppliers, notes, phones…') : ''}
-        ${sups.length ? `<div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Supplier</th><th>Type</th><th>Phone</th><th>Location</th><th>Notes</th><th class="r">Materials</th><th class="r">Bought</th></tr></thead><tbody>
+        ${sups.length ? `<div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Supplier</th><th>Type</th><th>Phone</th><th>Location</th><th>Notes</th><th class="r">Materials</th><th class="r">Bought</th><th></th></tr></thead><tbody>
           ${sups.map((s) => `<tr><td><b>${esc(s.name)}</b><div class="small muted">${esc(s.id)}</div></td><td>${esc(s.type)}</td><td class="nowrap">${tel(s.phone)}</td><td>${esc(s.loc)}</td><td class="small note">${esc(s.note)}</td>
-            <td class="r num">${(mats[s.id] || []).length || ''}</td><td class="r num">${bought[s.id] ? eM(sumBy(bought[s.id], (p) => p.total)) : '<span class="muted">—</span>'}</td></tr>`).join('')}
+            <td class="r num">${(mats[s.id] || []).length || ''}</td><td class="r num">${bought[s.id] ? eM(sumBy(bought[s.id], (p) => p.total)) : '<span class="muted">—</span>'}</td><td class="r act">${editBtn('Suppliers', s.row)}</td></tr>`).join('')}
         </tbody></table></div>` : O.suppliers.length ? noMatch(sc) : '<div class="muted small">No suppliers yet.</div>'}</div>`;
   }
 
@@ -3004,6 +3138,9 @@
       case 'ops-track': openForm('action', null, { title: t.dataset.title || '', notes: t.dataset.notes || '', priority: 'P1' }); break;
       case 'ops-seg': UI.opsSeg = id; renderContent(); break;
       case 'ops-checks': opsChecks(UI.tab); break;
+      case 'ops-add': opsForm(UI.tab, t.dataset.tab, 0, t.dataset.pre ? JSON.parse(t.dataset.pre) : {}); break;
+      case 'ops-edit': opsForm(UI.tab, t.dataset.tab, +t.dataset.row); break;
+      case 'ops-receive': opsForm(UI.tab, 'Production', +t.dataset.row, { 'Qty Completed': +t.dataset.qty, Status: 'Completed' }); break;
       case 'store-checks': storeChecks(UI.tab); break;
       case 'store-retry': storeState(UI.tab).werror = ''; writeStore(UI.tab); break;
       case 'wf-clear': UI.wf[id] = {}; wfSave(); renderContent(); break;

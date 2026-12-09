@@ -5,12 +5,14 @@
  *  - Finance: reads the Fin Tracking Google Sheet READ-ONLY and returns its data plus computed stats.
  *    No code path writes to it, and storeWrite_ refuses it by ID. FinEngine.gs (a copy of
  *    docs/js/fin-engine.js) does the maths.
- *  - Linked sheets: a business can link a "plan sheet" (technical plan), a "monitoring sheet" (the master
- *    copy of its meetings, actions, people...) and an "operations sheet" (sales, products, production,
- *    stock, purchases, expenses...). All three are read READ-ONLY.
+ *  - Linked sheets: a business can link a "plan sheet" (technical plan) and a "monitoring sheet" (the master
+ *    copy of its meetings, actions, people...). Both are read READ-ONLY.
  *  - Business sheet ("store"): a business can link its own sheet as the master copy of its records. It is
  *    read like the others, and the app writes its changes back row by row (matched on the ID in column A).
- *    It is the only sheet the script ever writes to besides this one.
+ *  - Operations sheet ("ops": sales, products, production, stock, purchases, expenses...): read like the
+ *    others; opsWrite_ writes single rows of its tables, and only their input cells. A column that holds the
+ *    same formula in most rows is automatic and is never written, so the sheet's own formulas do the maths.
+ *    These two are the only sheets the script ever writes to besides this one.
  *  - For every linked sheet only the link saved on that business in State is used, never a link sent by the browser.
  *  - Businesses: milestones, actions, decisions, logs... are stored as JSON in this sheet's State tab.
  *  - Access: only emails listed in the Access tab can sign in. Google sign-in is verified on the
@@ -40,6 +42,8 @@ function doPost(e) {
       case 'fin':       data = finSafe_(''); break;
       case 'plan':      data = plan_(req.biz, ['monitor', 'store', 'ops'].indexOf(req.which) >= 0 ? req.which : 'sheet'); break;
       case 'storewrite': data = storeWrite_(user, req.biz, req.ops, req.kv); break;
+      case 'opsschema': data = opsSchema_(req.biz); break;
+      case 'opswrite':  data = opsWrite_(user, req.biz, req.edit); break;
       case 'save':      data = save_(user, req.rev, req.state); break;
       case 'seed':      data = { state: seed_() }; break;
       case 'signout':   endSession_(req.session); data = true; break;
@@ -348,6 +352,164 @@ function storeWrite_(user, biz, ops, kv) {
     }
     log_(user.email, 'store', b.name + ': ' + n + ' written, ' + drops.length + ' removed');
     return { written: n, removed: drops.length, at: Date.now() };
+  } finally { lock.releaseLock(); }
+}
+
+// ------------------------------------------------------------------ operations sheet: tables and row writes
+/** The operations sheet linked on a business (never Fin Tracking, never this sheet). */
+function opsTarget_(biz) {
+  const st = readState_().state || {};
+  const b = (st.businesses || []).filter(function (x) { return x && x.id === biz; })[0];
+  if (!b) throw new Error('Unknown business.');
+  const m = /\/d\/([a-zA-Z0-9_-]{20,})/.exec(String(b.ops || ''));
+  if (!m) throw new Error('No operations sheet is linked to ' + b.name + '.');
+  if (m[1] === finSheetId_()) throw new Error('Refused: that link is the Fin Tracking sheet, which is never written to.');
+  if (m[1] === SpreadsheetApp.getActive().getId()) throw new Error('Refused: that link is Command Center Data itself.');
+  return { b: b, id: m[1] };
+}
+
+/** A formula with its relative row numbers made relative (C4 in row 4 → C R[0]), so the same formula on every row reads the same. */
+function rowFree_(f, row) {
+  return String(f).replace(/("[^"]*"|'[^']*')|(\$?)([A-Z]{1,3})(\$?)(\d+)(?![\d(])/g, function (m, str, d1, c, d2, n) {
+    return str ? str : d1 + c + (d2 ? '$' + n : 'R[' + (Number(n) - row) + ']');
+  });
+}
+
+/**
+ * Every table of the operations sheet: its header row, last row, and per column whether it is automatic
+ * (the same formula on at least half the rows in use) and its dropdown (a list, or the IDs of another tab).
+ */
+function opsTables_(id, fresh) {
+  const cache = CacheService.getScriptCache(), ck = 'opsschema:' + id;
+  if (!fresh) { const hit = cache.get(ck); if (hit) return JSON.parse(hit); }
+  const meta = Sheets.Spreadsheets.get(id, { fields: 'sheets(properties(title,sheetId),tables(name,tableId,range))' });
+  const defs = [];
+  meta.sheets.forEach(function (s) {
+    (s.tables || []).forEach(function (t) {
+      const r = t.range, c0 = r.startColumnIndex || 0;
+      defs.push({ title: s.properties.title, gid: s.properties.sheetId, table: t.name, c0: c0, ncol: r.endColumnIndex - c0, head: (r.startRowIndex || 0) + 1, end: r.endRowIndex });
+    });
+  });
+  const out = {};
+  if (!defs.length) return out;
+  const q = function (t) { return "'" + t.replace(/'/g, "''") + "'"; };
+  const got = Sheets.Spreadsheets.get(id, {
+    ranges: defs.map(function (d) { return q(d.title) + '!' + col_(d.c0 + 1) + d.head + ':' + col_(d.c0 + d.ncol) + Math.max(d.end, d.head + 1); }),
+    includeGridData: true, fields: 'sheets(properties(title),data(startRow,startColumn,rowData(values(userEnteredValue,dataValidation))))',
+  });
+  got.sheets.forEach(function (s) {
+    (s.data || []).forEach(function (blk) {
+      const d = defs.filter(function (x) { return x.title === s.properties.title && x.head - 1 === (blk.startRow || 0) && x.c0 === (blk.startColumn || 0); })[0];
+      if (!d) return;
+      const rows = blk.rowData || [], hv = (rows[0] && rows[0].values) || [];
+      const names = []; for (let j = 0; j < d.ncol; j++) { const u = hv[j] && hv[j].userEnteredValue; names.push(u ? String(u.stringValue != null ? u.stringValue : u.numberValue != null ? u.numberValue : '').trim() : ''); }
+      const used = rows.slice(1).filter(function (r) { return (r.values || []).some(function (v) { return v && v.userEnteredValue; }); }).length;
+      const cols = names.map(function (name, j) {
+        const seen = {}; let top = 0, dv = null;
+        rows.slice(1).forEach(function (r, i) {
+          const v = (r.values || [])[j]; if (!v) return;
+          if (!dv && v.dataValidation) dv = v.dataValidation.condition;
+          const f = v.userEnteredValue && v.userEnteredValue.formulaValue;
+          if (f) { const k = rowFree_(f, d.head + 1 + i); seen[k] = (seen[k] || 0) + 1; top = Math.max(top, seen[k]); }
+        });
+        const c = { name: name, auto: top > 0 && top >= Math.max(1, used / 2) };
+        if (dv && dv.type === 'ONE_OF_LIST') c.list = (dv.values || []).map(function (x) { return String(x.userEnteredValue); });
+        if (dv && dv.type === 'ONE_OF_RANGE') { const m = /^=?'?([^'!]+)'?!\$?([A-Z]{1,3})\$?\d+/.exec(String((dv.values || [])[0] && dv.values[0].userEnteredValue || '')); if (m) c.ref = { tab: m[1], col: m[2] }; }
+        if (dv && dv.type === 'DATE_IS_VALID') c.date = true;
+        return c;
+      });
+      out[d.title] = { gid: d.gid, table: d.table, c0: d.c0, head: d.head, end: d.end, cols: cols };
+    });
+  });
+  try { cache.put(ck, JSON.stringify(out), 600); } catch (e) { /* too big to cache: read again next time */ }
+  return out;
+}
+
+function opsSchema_(biz) { return { tables: opsTables_(opsTarget_(biz).id, true), readAt: Date.now() }; }
+
+/**
+ * One row of one table of the operations sheet. edit: { tab, row (sheet row; 0 adds one), expect: [col A, col B as the
+ * app saw them], values: { header: value }, remove (clears the row's input cells) }. Only input columns are written,
+ * as RAW values (text stays text, a phone keeps its leading 0; yyyy-mm-dd becomes a date). A new row takes the first
+ * row of the table with no input yet, or a row inserted at the end of the table with the formulas of the row above.
+ */
+function opsWrite_(user, biz, edit) {
+  edit = edit || {};
+  const t = opsTarget_(biz), id = t.id;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sc = opsTables_(id, true)[edit.tab];
+    if (!sc) throw new Error('Refused: "' + edit.tab + '" is not a table of the operations sheet.');
+    const q = "'" + edit.tab.replace(/'/g, "''") + "'", cols = sc.cols, n = cols.length;
+    const idCol = /\bID$/i.test(cols[0].name) && !cols[0].auto ? 0 : -1;
+    const vals = Sheets.Spreadsheets.Values.get(id, q + '!' + col_(sc.c0 + 1) + (sc.head + 1) + ':' + col_(sc.c0 + n) + sc.end, { valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER' }).values || [];
+    const cell = function (i, j) { const r = vals[i] || []; return r[j] === undefined || r[j] === null ? '' : r[j]; };
+    const rows = sc.end - sc.head, blank = function (x) { return String(x).trim() === ''; };
+    const hasInput = function (i) { return cols.some(function (c, j) { return !c.auto && j !== idCol && !blank(cell(i, j)); }); };
+    const values = edit.values || {};
+    Object.keys(values).forEach(function (h) {
+      const c = cols.filter(function (x) { return x.name === h; })[0];
+      if (!c) throw new Error(edit.tab + ': no column "' + h + '".');
+      if (c.auto) throw new Error(edit.tab + ': "' + h + '" is worked out by the sheet and is never written.');
+    });
+    let i, newId = '', inserted = false, how;
+    if (Number(edit.row) > 0) {
+      i = Number(edit.row) - sc.head - 1;
+      if (i < 0 || i >= rows) throw new Error(edit.tab + ': row ' + edit.row + ' is outside the table.');
+      const ex = edit.expect || [];
+      if (String(cell(i, 0)) !== String(ex[0] == null ? '' : ex[0]) || String(cell(i, 1)) !== String(ex[1] == null ? '' : ex[1]))
+        throw new Error(edit.tab + ' changed in the sheet since it was read (row ' + edit.row + '). Refresh and try again.');
+      if (idCol === 0 && values.hasOwnProperty(cols[0].name) && String(values[cols[0].name]) !== String(cell(i, 0))) throw new Error('An ID is never changed: other tabs point to it.');
+      how = edit.remove ? 'cleared' : 'updated';
+    } else {
+      if (edit.remove) throw new Error('Nothing to remove.');
+      for (i = 0; i < rows && hasInput(i); i++);
+      if (i >= rows) { // the table is full: one more row at its end, with the formulas, dropdowns and formats of the row above
+        const last = sc.end - 1; // 0-based index of the table's last row
+        // a row inserted inside the table grows it; the old last row is then moved back above it, so the new row is the last
+        const reqs = [{ insertDimension: { range: { sheetId: sc.gid, dimension: 'ROWS', startIndex: last, endIndex: last + 1 }, inheritFromBefore: true } },
+          { moveDimension: { source: { sheetId: sc.gid, dimension: 'ROWS', startIndex: last + 1, endIndex: last + 2 }, destinationIndex: last } }];
+        const src = function (c1, c2) { return { sheetId: sc.gid, startRowIndex: last, endRowIndex: last + 1, startColumnIndex: sc.c0 + c1, endColumnIndex: sc.c0 + c2 }; };
+        const dst = function (c1, c2) { return { sheetId: sc.gid, startRowIndex: last + 1, endRowIndex: last + 2, startColumnIndex: sc.c0 + c1, endColumnIndex: sc.c0 + c2 }; };
+        reqs.push({ copyPaste: { source: src(0, n), destination: dst(0, n), pasteType: 'PASTE_FORMAT' } });
+        reqs.push({ copyPaste: { source: src(0, n), destination: dst(0, n), pasteType: 'PASTE_DATA_VALIDATION' } });
+        cols.forEach(function (c, j) { if (c.auto) reqs.push({ copyPaste: { source: src(j, j + 1), destination: dst(j, j + 1), pasteType: 'PASTE_FORMULA' } }); });
+        Sheets.Spreadsheets.batchUpdate({ requests: reqs }, id);
+        vals.push([]); // the new, empty last row
+        i = last + 1 - sc.head; inserted = true;
+      }
+      if (idCol === 0) {
+        const taken = {}; let best = null;
+        vals.forEach(function (r, k) {
+          if (k === i || !hasInput(k)) return;
+          const s = String(cell(k, 0)).trim(); taken[s] = 1;
+          const m = /^(.*?)(\d+)$/.exec(s);
+          if (m && (!best || Number(m[2]) > best.n)) best = { p: m[1], n: Number(m[2]), w: m[2].length };
+        });
+        const own = String(cell(i, 0)).trim();
+        newId = own && !taken[own] ? own : best ? best.p + String(best.n + 1).padStart(best.w, '0') : String(values[cols[0].name] || '').trim();
+        if (!newId) throw new Error(edit.tab + ': give the new row an ID.');
+        values[cols[0].name] = newId;
+      }
+      how = 'added';
+    }
+    const row = sc.head + 1 + i, data = [];
+    const enc = function (v) {
+      if (v === null || v === undefined || v === '') return '';
+      if (typeof v === 'number' || typeof v === 'boolean') return v;
+      const s = String(v), d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+      return d ? (Date.UTC(+d[1], +d[2] - 1, +d[3]) - Date.UTC(1899, 11, 30)) / 864e5 : s;
+    };
+    cols.forEach(function (c, j) {
+      if (c.auto) return;
+      if (edit.remove) { if (!blank(cell(i, j))) data.push({ range: q + '!' + col_(sc.c0 + j + 1) + row, values: [['']] }); return; }
+      if (values.hasOwnProperty(c.name)) data.push({ range: q + '!' + col_(sc.c0 + j + 1) + row, values: [[enc(values[c.name])]] });
+    });
+    if (data.length) Sheets.Spreadsheets.Values.batchUpdate({ valueInputOption: 'RAW', data: data }, id);
+    if (inserted) CacheService.getScriptCache().remove('opsschema:' + id);
+    log_(user.email, 'ops', t.b.name + ': ' + edit.tab + ' row ' + row + ' ' + how + (newId ? ' (' + newId + ')' : ''));
+    return { tab: edit.tab, row: row, id: newId, how: how, inserted: inserted, at: Date.now() };
   } finally { lock.releaseLock(); }
 }
 
