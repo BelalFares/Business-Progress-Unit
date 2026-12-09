@@ -124,7 +124,7 @@ a { color: var(--accent); }
 .daybar { flex: 1; min-width: 160px; max-width: 520px; }
 .daybar-head { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--text-secondary); margin-bottom: 5px; white-space: nowrap; }
 .daybar-track { display: flex; gap: 2px; height: 8px; background: var(--surface-3); border-radius: 4px; overflow: hidden; }
-.daybar-track > div { height: 100%; background: color-mix(in srgb, var(--wbiz, var(--accent)) var(--k, 100%), var(--surface-3)); transition: background .3s; }
+.daybar-track > div { height: 100%; }
 .timer {
   display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none;
   background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 3px 3px 3px 10px;

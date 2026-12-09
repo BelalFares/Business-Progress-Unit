@@ -665,12 +665,8 @@
     const segs = S.businesses.map((b) => ({ b, m: minutesOn(b.id, t) })).filter((x) => x.m > 0);
     const used = segs.reduce((s, x) => s + x.m, 0);
     const scale = Math.max(budget, used);
-    // the bar takes the page's colour: this business at full strength, the others in lighter shades of it
-    let shade = 0;
-    const track = segs.map((x) => {
-      const k = x.b.id === UI.tab ? 100 : [62, 40][shade++ % 2];
-      return `<div style="width:${100 * x.m / scale}%;--k:${k}%" data-tt="${esc(`<div class='tt-title'>${esc(x.b.name)}</div>${fmtMin(x.m)} today`)}"></div>`;
-    }).join('');
+    // each business's time in its own colour (the one the sidebar shows), whatever page is open
+    const track = segs.map((x) => `<div style="width:${100 * x.m / scale}%;background:${tabColor(x.b)}" data-tt="${esc(`<div class='tt-title'>${esc(x.b.name)}</div>${fmtMin(x.m)} today`)}"></div>`).join('');
     const left = budget - used;
     const tm = S.timer;
     $('#topbar').innerHTML = `
