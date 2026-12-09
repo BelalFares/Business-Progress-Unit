@@ -2152,10 +2152,9 @@
     const d = O.dash, alerts = opsAlerts(O), fl = factoryLoad(O), next = nextActions(b.id);
     const open = O.production.filter((p) => p.open), late = O.production.filter(prodLate);
     const outP = O.products.filter((p) => /out/i.test(p.status)).length;
-    const OS = opsState(b.id).data, BS = storeState(b.id).data;
+    const BS = storeState(b.id).data;
     const ms = of('milestones', b.id), msDone = ms.filter((x) => x.status === 'done').length;
     return `
-      ${secTitle('monitor', 'Operations', `live from ${esc(OS?.name || 'the operations sheet')}`, OS?.url)}
       <div class="grid kpis">
         ${kpi('Revenue (delivered)', eK(d.revenue), d.orders ? `${plural(d.orders, 'order')} · ${plural(d.units || 0, 'unit')}` : 'no delivered orders yet')}
         ${kpi('Net profit', eK(d.net), d.revenue ? `net margin ${pctOf(d.margin)}` : 'all time, before any sale', signCls(d.net))}
