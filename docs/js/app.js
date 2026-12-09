@@ -6,6 +6,7 @@
   'use strict';
 
   const KEY = 'bpu.v2';
+  const DEVICE_PREFS = [KEY + '.theme', KEY + '.pin', KEY + '.private']; // kept on sign-out: no data in them
   const CFG = window.BPU_CONFIG || {};
   const CLOUD = !!(CFG.API_URL && CFG.GOOGLE_CLIENT_ID);
   const $ = (s, r = document) => r.querySelector(s);
@@ -107,13 +108,16 @@
   /* ---------------- cloud: sign-in and the Apps Script connector ---------------- */
   async function api(action, payload) {
     let res, body;
+    const sess = Cloud.session;
     try {
       res = await fetch(CFG.API_URL, {
         method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // a "simple" request: no CORS preflight
-        body: JSON.stringify(Object.assign({ action, session: Cloud.session }, payload || {})),
+        body: JSON.stringify(Object.assign({ action, session: sess }, payload || {})),
       });
     } catch (e) { throw new Error('Cannot reach the server. Check your connection.'); }
     try { body = await res.json(); } catch (e) { throw new Error(`The server sent an unexpected reply (${res.status}).`); }
+    // signed out (or in as someone else) while this was on its way: drop the reply so no data lands on the device again
+    if (action !== 'signin' && Cloud.session !== sess) { const e = new Error('Signed out.'); e.auth = true; e.stale = true; throw e; }
     if (!body.ok) {
       const err = new Error(body.error || 'Server error'); err.auth = !!body.auth;
       if (err.auth && action !== 'signin') signOut(body.error);
@@ -355,8 +359,12 @@
   function signOut(msg) {
     if (Cloud.session && !msg) api('signout').catch(() => {});
     clearTimeout(Cloud.timer);
-    Object.assign(Cloud, { session: '', me: null, ready: false, rev: 0, finRev: '', finError: '', dirty: false, status: 'idle' });
-    [KEY, KEY + '.session', KEY + '.me', KEY + '.rev'].forEach((k) => localStorage.removeItem(k));
+    Object.assign(Cloud, { session: '', me: null, ready: false, rev: 0, finRev: '', finError: '', finStats: null, dirty: false, status: 'idle' });
+    // wipe every copy of the data on this device: the workspace, finance, and the cached monitoring and plan
+    // sheets (names and contacts of other people). Only display preferences stay.
+    Object.keys(localStorage).filter((k) => (k === KEY || k.startsWith(KEY + '.')) && !DEVICE_PREFS.includes(k)).forEach((k) => localStorage.removeItem(k));
+    Object.values(UI.stores || {}).forEach((P) => P && clearTimeout(P.timer));
+    Object.assign(UI, { mons: {}, plans: {}, stores: {}, wf: {}, ftx: { q: '', scope: '', type: '', source: '', category: '', sub: '' }, ftxRows: null, finPeriod: '', peek: false });
     S = EMPTY();
     if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
     showSignIn(msg);
@@ -368,7 +376,7 @@
   function commit(biz, text) { if (text) audit(biz, text); save(); render(); }
 
   const BIZ = (id) => S.businesses.find((b) => b.id === id);
-  const bizColor = (b) => `var(--${(typeof b === 'string' ? BIZ(b) : b)?.color || 's6'})`;
+  const bizColor = (b) => { const c = (typeof b === 'string' ? BIZ(b) : b)?.color; return `var(--${/^s\d$/.test(c || '') ? c : 's6'})`; };
   const of = (coll, biz) => S[coll].filter((x) => x.biz === biz);
 
   /* ---------------- metrics ---------------- */
@@ -603,7 +611,7 @@
       const f = clamp(frac, 0, 1), C = 2 * Math.PI * 9;
       return `<span class="nav-ring ${frac > 1 ? 'over' : ''}" title="${esc(label)}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle class="fg" cx="12" cy="12" r="9" stroke-dasharray="${(f * C).toFixed(1)} ${C.toFixed(1)}"/></svg></span>`;
     };
-    const item = (id, color, chip, label, sub, ring, badge, title, chipCls = '') => `<button class="nav-item ${UI.tab === id ? 'active' : ''}" data-act="tab" data-id="${id}" title="${esc(title)}" style="--c:${color}">
+    const item = (id, color, chip, label, sub, ring, badge, title, chipCls = '') => `<button class="nav-item ${UI.tab === id ? 'active' : ''}" data-act="tab" data-id="${esc(id)}" title="${esc(title)}" style="--c:${color}">
         <span class="chip ${chipCls}">${chip}</span>
         <span class="lbl"><span class="name">${esc(label)}</span><span class="nav-sub">${sub}</span></span>
         <span class="nav-end">${badge}${ring}</span></button>`;
@@ -669,7 +677,7 @@
         <div class="daybar-track" aria-label="Time logged today by business">${track}</div>
       </div>
       <div class="timer ${tm.running ? 'running' : ''}" title="Focus timer — logs a session when you stop it">
-        <select id="timer-biz" ${tm.running ? 'disabled' : ''} aria-label="Timer business">${S.businesses.map((b) => `<option value="${b.id}" ${tm.biz === b.id ? 'selected' : ''}>${esc(b.short || b.name)}</option>`).join('')}</select>
+        <select id="timer-biz" ${tm.running ? 'disabled' : ''} aria-label="Timer business">${S.businesses.map((b) => `<option value="${esc(b.id)}" ${tm.biz === b.id ? 'selected' : ''}>${esc(b.short || b.name)}</option>`).join('')}</select>
         <span class="clock" id="clock">${tm.running ? clockText() : '00:00'}</span>
         <button class="btn round ${tm.running ? '' : 'primary'}" data-act="timer" aria-label="${tm.running ? 'Stop' : 'Start'} timer">${ic(tm.running ? 'stop' : 'play')}</button>
       </div>
@@ -1021,16 +1029,16 @@
     const ms = S.actions && S.milestones.find((m) => m.id === a.milestoneId);
     const blockers = unmetDeps(a);
     return `<div class="row">
-      <button class="check ${isDone(a) ? 'on' : ''}" data-act="toggle" data-id="${a.id}" aria-label="Mark done">${isDone(a) ? ic('check') : ''}</button>
+      <button class="check ${isDone(a) ? 'on' : ''}" data-act="toggle" data-id="${esc(a.id)}" aria-label="Mark done">${isDone(a) ? ic('check') : ''}</button>
       <div class="grow">
         <div class="title" style="${isDone(a) ? 'text-decoration:line-through;color:var(--text-muted)' : ''}">${esc(a.title)}</div>
-        <div class="meta"><span class="prio ${a.priority}">${a.priority}</span><span>${dueText(a.due, isDone(a))}</span>
+        <div class="meta"><span class="prio ${esc(a.priority)}">${esc(a.priority)}</span><span>${dueText(a.due, isDone(a))}</span>
           ${opts.showMs !== false && ms ? `<span>${ic('flag').replace('<svg', '<svg style="width:11px;height:11px;vertical-align:-1px"')} ${esc(ms.title)}</span>` : ''}
           <span>${esc(a.owner)}</span>${a.estimate ? `<span>~${fmtMin(a.estimate)}</span>` : ''}
           ${blockers.length ? `<span class="lock">${ic('lock')} waits on: ${esc(blockers.map((x) => x.title).join(', '))}</span>` : ''}
         </div>
       </div>
-      <div class="row-actions"><button class="icon-btn" data-act="edit" data-type="action" data-id="${a.id}" aria-label="Edit">${ic('edit')}</button></div>
+      <div class="row-actions"><button class="icon-btn" data-act="edit" data-type="action" data-id="${esc(a.id)}" aria-label="Edit">${ic('edit')}</button></div>
     </div>`;
   }
 
@@ -1097,13 +1105,13 @@
         const [c, l] = late ? ['bad', 'Late'] : st[m.status] || st.planned;
         return `<div class="card mcard">
           <div class="flex"><span class="pill ${c}">${l}</span><span class="spacer"></span>
-            <div class="row-actions"><button class="icon-btn" data-act="edit" data-type="milestone" data-id="${m.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="milestone" data-id="${m.id}" aria-label="Delete">${ic('trash')}</button></div></div>
+            <div class="row-actions"><button class="icon-btn" data-act="edit" data-type="milestone" data-id="${esc(m.id)}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="milestone" data-id="${esc(m.id)}" aria-label="Delete">${ic('trash')}</button></div></div>
           <div class="mtitle">${esc(m.title)}</div>
           ${m.desc ? `<div class="mdesc">${esc(m.desc)}</div>` : ''}
           <div class="flex small"><div class="bar" style="flex:1"><i style="width:${p}%"></i></div><span class="num">${p}%</span></div>
           <div class="list">${acts.slice(0, 5).map((a) => actionRow(a, { showMs: false })).join('')}${acts.length > 5 ? `<div class="small muted" style="padding-top:6px">+${acts.length - 5} more in Actions</div>` : ''}</div>
           <div class="mfoot"><span>${dueText(m.due, m.status === 'done')}</span><span>${acts.filter(isDone).length}/${acts.length} actions · ${esc(m.owner)}</span></div>
-          <button class="btn sm ghost" data-act="add" data-type="action" data-ms="${m.id}">${ic('plus')} Add action to milestone</button>
+          <button class="btn sm ghost" data-act="add" data-type="action" data-ms="${esc(m.id)}">${ic('plus')} Add action to milestone</button>
         </div>`;
       }).join('')}</div>` : '<div class="empty"><strong>No milestones yet</strong>Break the business into 3–6 big outcomes with target dates.</div>'}`;
   }
@@ -1117,7 +1125,7 @@
     const col = (a) => isDone(a) ? 'done' : isBlocked(a) ? 'blocked' : a.status;
     const pr = { P1: 0, P2: 1, P3: 2 };
     return `<div class="section-head"><h3>Actions board</h3><div class="tools">
-        ${of('milestones', b.id).length ? `<select class="input" data-filter="milestone"><option value="">All milestones</option>${of('milestones', b.id).map((m) => `<option value="${m.id}" ${f.milestone === m.id ? 'selected' : ''}>${esc(m.title)}</option>`).join('')}</select>` : ''}
+        ${of('milestones', b.id).length ? `<select class="input" data-filter="milestone"><option value="">All milestones</option>${of('milestones', b.id).map((m) => `<option value="${esc(m.id)}" ${f.milestone === m.id ? 'selected' : ''}>${esc(m.title)}</option>`).join('')}</select>` : ''}
         <select class="input" data-filter="owner"><option value="">All owners</option>${owners(b.id).map(([v]) => `<option ${f.owner === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
         <button class="btn primary" data-act="add" data-type="action">${ic('plus')} Action</button></div></div>
       <div class="kanban">${COLS.map(([k, l]) => {
@@ -1125,11 +1133,11 @@
         return `<div class="kcol" data-col="${k}"><div class="kcol-head"><span>${l}</span><span class="c">${list.length}</span></div>
           ${list.map((a) => {
             const ms = S.milestones.find((m) => m.id === a.milestoneId); const bl = unmetDeps(a);
-            return `<div class="card kcard" draggable="true" data-id="${a.id}">
-              <div class="ktop"><span class="ktitle" data-act="edit" data-type="action" data-id="${a.id}">${esc(a.title)}</span><div class="row-actions"><button class="icon-btn" data-act="edit" data-type="action" data-id="${a.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="action" data-id="${a.id}" aria-label="Delete">${ic('trash')}</button></div></div>
+            return `<div class="card kcard" draggable="true" data-id="${esc(a.id)}">
+              <div class="ktop"><span class="ktitle" data-act="edit" data-type="action" data-id="${esc(a.id)}">${esc(a.title)}</span><div class="row-actions"><button class="icon-btn" data-act="edit" data-type="action" data-id="${esc(a.id)}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="action" data-id="${esc(a.id)}" aria-label="Delete">${ic('trash')}</button></div></div>
               ${ms ? `<div class="small muted">${esc(ms.title)}</div>` : ''}
               ${bl.length ? `<div class="lock">${ic('lock')} waits on ${esc(bl.map((x) => x.title).join(', '))}</div>` : ''}
-              <div class="kmeta"><span class="prio ${a.priority}">${a.priority}</span><span>${dueText(a.due, isDone(a))}</span><span class="spacer"></span><span class="avatar" title="${esc(a.owner)}">${initials(a.owner)}</span></div>
+              <div class="kmeta"><span class="prio ${esc(a.priority)}">${esc(a.priority)}</span><span>${dueText(a.due, isDone(a))}</span><span class="spacer"></span><span class="avatar" title="${esc(a.owner)}">${initials(a.owner)}</span></div>
             </div>`;
           }).join('')}</div>`;
       }).join('')}</div>
@@ -1143,7 +1151,7 @@
       ${ds.length ? `<div class="dlist">${ds.map((d) => `<div class="card dcard">
         <div class="dhead"><div class="flex"><span class="pill ${st[d.status]}">${d.status[0].toUpperCase() + d.status.slice(1)}</span><span class="dtitle">${esc(d.title)}</span></div>
           <div class="flex"><span class="pill ${d.impact === 'high' ? 'bad' : ''}">${esc(d.impact)} impact</span><span class="small muted num">${fmtDate(d.date)} · ${esc(d.owner)}</span>
-          <span class="row-actions"><button class="icon-btn" data-act="edit" data-type="decision" data-id="${d.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="decision" data-id="${d.id}" aria-label="Delete">${ic('trash')}</button></span></div></div>
+          <span class="row-actions"><button class="icon-btn" data-act="edit" data-type="decision" data-id="${esc(d.id)}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="decision" data-id="${esc(d.id)}" aria-label="Delete">${ic('trash')}</button></span></div></div>
         <dl class="dbody">
           ${d.context ? `<dt>Context</dt><dd>${esc(d.context)}</dd>` : ''}
           ${d.options ? `<dt>Options</dt><dd>${esc(d.options)}</dd>` : ''}
@@ -1167,7 +1175,7 @@
         ${Object.keys(days).length ? Object.entries(days).map(([date, ls]) => `<div class="log-day"><h4>${new Date(date + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}<span class="pill num">${fmtMin(ls.reduce((s, l) => s + (+l.minutes || 0), 0))}</span></h4>
           ${ls.map((l) => `<div class="card log-entry ${ownLog(l) ? 'own' : ''}"><div class="lm">${fmtMin(l.minutes)}${l.kind === 'session' ? '<br><span class="muted">timer</span>' : ''}</div>
             <div><div class="lt">${esc(l.text)}</div>${l.wins ? `<div class="lx">✓ ${esc(l.wins)}</div>` : ''}${l.blockers ? `<div class="lx" style="color:var(--warn)">⚠ ${esc(l.blockers)}</div>` : ''}</div>
-            <div class="row-actions"><button class="icon-btn" data-act="edit" data-type="log" data-id="${l.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="log" data-id="${l.id}" aria-label="Delete">${ic('trash')}</button></div></div>`).join('')}</div>`).join('') : '<div class="empty"><strong>No log entries</strong>Log even 10 minutes — consistency beats intensity.</div>'}
+            <div class="row-actions"><button class="icon-btn" data-act="edit" data-type="log" data-id="${esc(l.id)}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="log" data-id="${esc(l.id)}" aria-label="Delete">${ic('trash')}</button></div></div>`).join('')}</div>`).join('') : '<div class="empty"><strong>No log entries</strong>Log even 10 minutes — consistency beats intensity.</div>'}
       </div>
       <div class="card" style="align-self:start"><div class="card-head"><h3>Change history</h3><span class="sub">automatic audit trail</span></div>
         <div class="list audit">${au.length ? au.map((a) => `<div class="row"><span class="num muted" style="width:96px;flex:none">${new Date(a.ts).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span><span class="grow">${esc(a.text)}</span></div>`).join('') : '<div class="muted">No changes yet.</div>'}</div></div>
@@ -1200,7 +1208,7 @@
             <td>${d.type === 'cross' && d.linkedBiz ? `<span class="chip-biz"><i style="background:${bizColor(d.linkedBiz)}"></i>${esc(BIZ(d.linkedBiz)?.short || '')}</span>` : typeL[d.type] || ''}</td>
             <td>${esc(d.party)}</td><td class="num">${d.status === 'resolved' ? fmtDate(d.expected) : dueText(d.expected)}</td>
             <td><span class="pill ${d.status === 'resolved' ? 'good' : d.status === 'progress' ? 'info' : 'warn'}">${{ waiting: 'Waiting', progress: 'In progress', resolved: 'Resolved' }[d.status]}</span></td>
-            <td class="r" style="white-space:nowrap"><span class="row-actions"><button class="icon-btn" data-act="edit" data-type="dep" data-id="${d.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="dep" data-id="${d.id}" aria-label="Delete">${ic('trash')}</button></span></td></tr>`).join('') : '<tr><td colspan="6" class="muted">No dependencies.</td></tr>'}
+            <td class="r" style="white-space:nowrap"><span class="row-actions"><button class="icon-btn" data-act="edit" data-type="dep" data-id="${esc(d.id)}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="dep" data-id="${esc(d.id)}" aria-label="Delete">${ic('trash')}</button></span></td></tr>`).join('') : '<tr><td colspan="6" class="muted">No dependencies.</td></tr>'}
           </tbody></table></div></div>
         <div class="card"><div class="card-head"><h3>Action dependency chains</h3><span class="sub">set in each action's "Depends on"</span></div>
           <div class="list">${chains.length ? chains.map((a) => `<div class="row"><div class="grow"><div class="title">${isDone(a) ? '✓ ' : isBlocked(a) ? '🔒 ' : ''}${esc(a.title)}</div>
@@ -1211,7 +1219,7 @@
         <div class="card"><div class="card-head"><h3>Risk register</h3><button class="btn sm primary" data-act="add" data-type="risk">${ic('plus')} Risk</button></div>
           <div class="list">${rs.length ? rs.map((r) => `<div class="row" style="${r.status !== 'open' ? 'opacity:.55' : ''}"><span class="pill ${sev(r.likelihood * r.impact)} num" title="Likelihood × impact">${r.likelihood * r.impact}</span>
             <div class="grow"><div class="title">${esc(r.title)}</div><div class="meta"><span>${esc(r.status)}</span><span>${esc(r.owner)}</span></div>${r.mitigation ? `<div class="small muted" style="margin-top:3px">↳ ${esc(r.mitigation)}</div>` : ''}</div>
-            <div class="row-actions"><button class="icon-btn" data-act="edit" data-type="risk" data-id="${r.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="risk" data-id="${r.id}" aria-label="Delete">${ic('trash')}</button></div></div>`).join('') : '<div class="muted small">No risks recorded.</div>'}</div></div>
+            <div class="row-actions"><button class="icon-btn" data-act="edit" data-type="risk" data-id="${esc(r.id)}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="risk" data-id="${esc(r.id)}" aria-label="Delete">${ic('trash')}</button></div></div>`).join('') : '<div class="muted small">No risks recorded.</div>'}</div></div>
       </div></div>`;
   }
 
@@ -1222,7 +1230,7 @@
         const acts = S.actions.filter((a) => a.biz === b.id && a.owner === p.name);
         const open = acts.filter((a) => !isDone(a)), late = open.filter(isOverdue);
         return `<div class="card mcard"><div class="flex"><span class="avatar" style="width:36px;height:36px;font-size:13px">${initials(p.name)}</span><div class="grow"><div class="mtitle">${esc(p.name)}</div><div class="small muted">${esc(p.role)}</div></div>
-          <div class="row-actions"><button class="icon-btn" data-act="edit" data-type="person" data-id="${p.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="person" data-id="${p.id}" aria-label="Delete">${ic('trash')}</button></div></div>
+          <div class="row-actions"><button class="icon-btn" data-act="edit" data-type="person" data-id="${esc(p.id)}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="person" data-id="${esc(p.id)}" aria-label="Delete">${ic('trash')}</button></div></div>
           ${p.contact ? `<div class="small">${esc(p.contact)}</div>` : ''}${p.notes ? `<div class="mdesc">${esc(p.notes)}</div>` : ''}
           <div class="flex small"><span class="pill">${open.length} open</span>${late.length ? `<span class="pill bad">${late.length} overdue</span>` : ''}<span class="pill good">${acts.length - open.length} done</span></div>
           <div class="list">${open.slice(0, 4).map((a) => actionRow(a)).join('')}</div></div>`;
@@ -1254,7 +1262,7 @@
     if (!team.length) return '<div class="muted small">No access steps tracked yet. Set them when you add or edit a team member.</div>';
     return `<div class="table-wrap"><table class="tbl acc"><thead><tr><th>Person</th>${ACC.map(([, l]) => `<th class="c">${l}</th>`).join('')}</tr></thead><tbody>
       ${team.map((p) => `<tr><td><b>${esc(p.name)}</b><div class="small muted">${esc([p.role, p.squad].filter(Boolean).join(' · '))}</div></td>
-        ${ACC.map(([k, l]) => { const v = p['acc_' + k] || ''; const [c, tip] = ACC_ST[v] || ACC_ST['']; return `<td class="c"><button class="acc-dot ${c}" data-act="acc" data-id="${p.id}" data-k="${k}" title="${esc(l)}: ${tip}. Click to change." aria-label="${esc(p.name)} ${esc(l)}: ${tip}">${v === 'done' ? ic('check') : v === 'waiting' ? ic('clock') : v === 'todo' ? '' : '–'}</button></td>`; }).join('')}</tr>`).join('')}
+        ${ACC.map(([k, l]) => { const v = p['acc_' + k] || ''; const [c, tip] = ACC_ST[v] || ACC_ST['']; return `<td class="c"><button class="acc-dot ${c}" data-act="acc" data-id="${esc(p.id)}" data-k="${k}" title="${esc(l)}: ${tip}. Click to change." aria-label="${esc(p.name)} ${esc(l)}: ${tip}">${v === 'done' ? ic('check') : v === 'waiting' ? ic('clock') : v === 'todo' ? '' : '–'}</button></td>`; }).join('')}</tr>`).join('')}
       </tbody></table></div>
       <div class="acc-legend small muted"><span><i class="acc-dot todo"></i>To do</span><span><i class="acc-dot wait"></i>Waiting on others</span><span><i class="acc-dot done"></i>Done</span><span><i class="acc-dot na"></i>Not tracked</span><span class="rw-hint">Click a dot to move it on.</span></div>`;
   }
@@ -1324,7 +1332,7 @@
         <div class="stack">
           <div class="card"><div class="card-head"><h3>Access & onboarding</h3><button class="btn sm ghost" data-act="sub" data-id="people">People</button></div>${accMatrix(b.id)}</div>
           <div class="card"><div class="card-head"><h3>Open questions</h3><button class="btn sm ghost" data-act="add" data-type="question">${ic('plus')} Question</button></div>
-            <div class="list">${openQ.length ? openQ.map((q) => `<div class="row"><span class="qmark">?</span><div class="grow"><div class="title">${esc(q.title)}</div><div class="meta">${q.askTo ? `<span>ask ${esc(q.askTo)}</span>` : ''}<span>raised ${fmtDate(q.raised)}</span></div></div><div class="row-actions"><button class="icon-btn" data-act="edit" data-type="question" data-id="${q.id}" aria-label="Edit">${ic('edit')}</button></div></div>`).join('') : '<div class="muted small">No open questions.</div>'}</div></div>
+            <div class="list">${openQ.length ? openQ.map((q) => `<div class="row"><span class="qmark">?</span><div class="grow"><div class="title">${esc(q.title)}</div><div class="meta">${q.askTo ? `<span>ask ${esc(q.askTo)}</span>` : ''}<span>raised ${fmtDate(q.raised)}</span></div></div><div class="row-actions"><button class="icon-btn" data-act="edit" data-type="question" data-id="${esc(q.id)}" aria-label="Edit">${ic('edit')}</button></div></div>`).join('') : '<div class="muted small">No open questions.</div>'}</div></div>
           <div class="card"><div class="card-head"><h3>With others</h3><span class="sub">open actions owned by someone else</span></div>
             <div class="list">${Object.keys(byOwner).length ? Object.entries(byOwner).map(([o, as]) => `<div class="owner-grp"><div class="owner-h"><span class="avatar">${initials(o)}</span><b>${esc(o)}</b><span class="pill">${as.length}</span></div>${as.map((a) => actionRow(a)).join('')}</div>`).join('') : '<div class="muted small">Nothing delegated.</div>'}</div></div>
         </div>
@@ -1338,14 +1346,14 @@
       <div class="mdate big"><b>${d.getDate()}</b><span>${d.toLocaleDateString('en-GB', { month: 'short' })}</span><small>${d.toLocaleDateString('en-GB', { weekday: 'short' })}</small></div>
       <div class="meet-body">
         <div class="flex"><span class="mtitle">${esc(m.title)}</span>${isUpcoming(m) ? '<span class="pill info">Upcoming</span>' : ''}<span class="spacer"></span>
-          <span class="row-actions"><button class="icon-btn" data-act="edit" data-type="meeting" data-id="${m.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="meeting" data-id="${m.id}" aria-label="Delete">${ic('trash')}</button></span></div>
+          <span class="row-actions"><button class="icon-btn" data-act="edit" data-type="meeting" data-id="${esc(m.id)}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="meeting" data-id="${esc(m.id)}" aria-label="Delete">${ic('trash')}</button></span></div>
         <div class="meta">${m.time ? `<span>${ic('clock')} ${esc(meetTime(m))}</span>` : ''}${m.place ? `<span>${esc(m.place)}</span>` : ''}${m.kind ? `<span class="pill">${esc(m.kind)}</span>` : ''}</div>
         ${who.length ? `<div class="who">${who.map((n) => `<span class="person-chip"><span class="avatar">${initials(n)}</span>${esc(n)}</span>`).join('')}</div>` : ''}
         ${m.notes ? `<div class="minutes">${esc(m.notes)}</div>` : ''}
-        ${decs.length ? `<div class="msec"><h5>Decisions</h5>${decs.map((x) => `<div class="mline"><span class="pill ${x.status === 'decided' ? 'good' : 'warn'}">${esc(x.status)}</span><span class="grow"><b>${esc(x.title)}</b>${x.decision ? ` · ${esc(x.decision)}` : ''}</span><button class="icon-btn" data-act="edit" data-type="decision" data-id="${x.id}" aria-label="Edit">${ic('edit')}</button></div>`).join('')}</div>` : ''}
+        ${decs.length ? `<div class="msec"><h5>Decisions</h5>${decs.map((x) => `<div class="mline"><span class="pill ${x.status === 'decided' ? 'good' : 'warn'}">${esc(x.status)}</span><span class="grow"><b>${esc(x.title)}</b>${x.decision ? ` · ${esc(x.decision)}` : ''}</span><button class="icon-btn" data-act="edit" data-type="decision" data-id="${esc(x.id)}" aria-label="Edit">${ic('edit')}</button></div>`).join('')}</div>` : ''}
         ${acts.length ? `<div class="msec"><h5>Actions</h5><div class="list">${acts.map((a) => actionRow(a)).join('')}</div></div>` : ''}
-        ${qs.length ? `<div class="msec"><h5>Questions</h5>${qs.map((q) => `<div class="mline">${qPill(q.status)}<span class="grow">${esc(q.title)}${q.answer ? ` · <b>${esc(q.answer)}</b>` : ''}</span><button class="icon-btn" data-act="edit" data-type="question" data-id="${q.id}" aria-label="Edit">${ic('edit')}</button></div>`).join('')}</div>` : ''}
-        <div class="meet-add"><button class="btn sm ghost" data-act="add" data-type="action" data-meeting="${m.id}">${ic('plus')} Action</button><button class="btn sm ghost" data-act="add" data-type="decision" data-meeting="${m.id}">${ic('plus')} Decision</button><button class="btn sm ghost" data-act="add" data-type="question" data-meeting="${m.id}">${ic('plus')} Question</button></div>
+        ${qs.length ? `<div class="msec"><h5>Questions</h5>${qs.map((q) => `<div class="mline">${qPill(q.status)}<span class="grow">${esc(q.title)}${q.answer ? ` · <b>${esc(q.answer)}</b>` : ''}</span><button class="icon-btn" data-act="edit" data-type="question" data-id="${esc(q.id)}" aria-label="Edit">${ic('edit')}</button></div>`).join('')}</div>` : ''}
+        <div class="meet-add"><button class="btn sm ghost" data-act="add" data-type="action" data-meeting="${esc(m.id)}">${ic('plus')} Action</button><button class="btn sm ghost" data-act="add" data-type="decision" data-meeting="${esc(m.id)}">${ic('plus')} Decision</button><button class="btn sm ghost" data-act="add" data-type="question" data-meeting="${esc(m.id)}">${ic('plus')} Question</button></div>
       </div></div>`;
   }
 
@@ -1372,7 +1380,7 @@
       ${qs.length ? `<div class="card"><div class="list">${qs.map((q) => { const mt = S.meetings.find((x) => x.id === q.meetingId); return `<div class="row q-row ${q.status}">${qPill(q.status)}
         <div class="grow"><div class="title">${esc(q.title)}</div><div class="meta">${q.askTo ? `<span>ask ${esc(q.askTo)}</span>` : ''}<span>raised ${fmtDate(q.raised)}</span>${mt ? `<span>from ${esc(mt.title)}</span>` : ''}${q.answeredOn ? `<span>answered ${fmtDate(q.answeredOn)}</span>` : ''}</div>
         ${q.answer ? `<div class="answer">${esc(q.answer)}</div>` : ''}</div>
-        <div class="row-actions"><button class="icon-btn" data-act="edit" data-type="question" data-id="${q.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="question" data-id="${q.id}" aria-label="Delete">${ic('trash')}</button></div></div>`; }).join('')}</div></div>`
+        <div class="row-actions"><button class="icon-btn" data-act="edit" data-type="question" data-id="${esc(q.id)}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="question" data-id="${esc(q.id)}" aria-label="Delete">${ic('trash')}</button></div></div>`; }).join('')}</div></div>`
         : all.length ? noMatch(sc) : '<div class="empty"><strong>No questions</strong>Track what you still need to find out, and who can answer it.</div>'}
       ${b.sheet ? '<p class="small muted mt">The plan sheet\'s own open items are in Data & models → Open items.</p>' : ''}`;
   }
@@ -1391,7 +1399,7 @@
           <td><div class="flex"><span class="avatar">${initials(p.name)}</span><div><b>${esc(p.name)}</b>${p.notes ? `<div class="small muted">${esc(p.notes)}</div>` : ''}</div></div></td>
           <td><span class="pill ${p.side === 'team' ? 'info' : ''}">${esc(sideL[p.side] || '—')}</span></td><td>${esc(p.role || '')}</td><td>${esc([p.squad, p.org].filter(Boolean).join(' · '))}</td>
           <td class="r num">${open || ''}</td><td class="num">${lm ? fmtDate(lm) : ''}</td>
-          <td class="r" style="white-space:nowrap"><span class="row-actions"><button class="icon-btn" data-act="edit" data-type="person" data-id="${p.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="person" data-id="${p.id}" aria-label="Delete">${ic('trash')}</button></span></td></tr>`; }).join('') : `<tr><td colspan="7">${all.length ? noMatch(sc) : '<span class="muted">No people yet.</span>'}</td></tr>`}
+          <td class="r" style="white-space:nowrap"><span class="row-actions"><button class="icon-btn" data-act="edit" data-type="person" data-id="${esc(p.id)}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="person" data-id="${esc(p.id)}" aria-label="Delete">${ic('trash')}</button></span></td></tr>`; }).join('') : `<tr><td colspan="7">${all.length ? noMatch(sc) : '<span class="muted">No people yet.</span>'}</td></tr>`}
         </tbody></table></div></div>`;
   }
 
@@ -1401,7 +1409,7 @@
     return `<div class="section-head"><h3>Knowledge</h3><div class="tools">${NOTE_KINDS.filter(([k]) => all.some((n) => (n.kind || 'context') === k)).map(([k, l]) => fpill(sc, 'kind', k, `${l} · ${all.filter((n) => (n.kind || 'context') === k).length}`)).join('')}<button class="btn primary" data-act="add" data-type="note">${ic('plus')} Note</button></div></div>
       ${all.length ? filterBar(sc, [['kind', 'All sections', NOTE_KINDS.filter(([k]) => all.some((n) => (n.kind || 'context') === k))]], ns.length, all.length, 'Search notes…') : ''}
       ${ns.length ? NOTE_KINDS.map(([k, l]) => { const list = ns.filter((n) => (n.kind || 'context') === k).sort((x, y) => (y.date || '').localeCompare(x.date || '')); return list.length ? `<h4 class="grp">${l} <span>${list.length}</span></h4><div class="kgrid">${list.map((n) => `<div class="card note ${k}">
-          <div class="flex"><span class="mtitle">${esc(n.title)}</span><span class="spacer"></span><span class="row-actions"><button class="icon-btn" data-act="edit" data-type="note" data-id="${n.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="note" data-id="${n.id}" aria-label="Delete">${ic('trash')}</button></span></div>
+          <div class="flex"><span class="mtitle">${esc(n.title)}</span><span class="spacer"></span><span class="row-actions"><button class="icon-btn" data-act="edit" data-type="note" data-id="${esc(n.id)}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="note" data-id="${esc(n.id)}" aria-label="Delete">${ic('trash')}</button></span></div>
           <div class="minutes">${esc(n.body || '')}</div>${n.date ? `<div class="small muted">${fmtDate(n.date)}</div>` : ''}</div>`).join('')}</div>` : ''; }).join('')
         : all.length ? noMatch(sc) : '<div class="empty"><strong>No notes yet</strong>Keep context, use cases, systems and ideas here.</div>'}`;
   }
@@ -2185,14 +2193,14 @@
           ${total('Transfer') ? `<span class="pill ty-transfer">⇄ ${sar2(total('Transfer'))} transfer</span>` : ''}
         </div>
         <div class="table-wrap tx-scroll"><table class="tbl ftbl sticky"><thead><tr><th>Date</th><th>Type</th><th>Source</th><th>Category</th><th>Subcategory</th><th>Note</th><th class="r">Amount</th></tr></thead><tbody>
-        ${rows.length ? rows.map((t) => `<tr class="txr ty-${t.type.toLowerCase()}">
+        ${rows.length ? rows.map((t) => `<tr class="txr ty-${esc(t.type.toLowerCase())}">
             <td class="num nowrap">${fdt(t.date, { weekday: 'short', day: 'numeric', month: 'short' })}</td>
-            <td><span class="pill ty-${t.type.toLowerCase()}">${esc(t.type)}</span></td>
+            <td><span class="pill ty-${esc(t.type.toLowerCase())}">${esc(t.type)}</span></td>
             <td class="nowrap">${esc(t.source)}${t.type === 'Transfer' ? ` → ${t.to ? esc(t.to) : '—'}` : ''}</td>
             <td class="nowrap">${t.category ? `<span class="dot" style="background:${catColor(Math.max(0, ci(t.category)))}"></span>${esc(t.category)}` : '<span class="muted">—</span>'}</td>
             <td class="nowrap">${t.sub ? esc(t.sub) : '<span class="muted">—</span>'}</td>
             <td class="note" dir="auto">${esc(t.note)}</td>
-            <td class="r num amount nowrap ty-${t.type.toLowerCase()}">${t.type === 'Income' || t.type === 'Refund' ? '+' : t.type === 'Expense' ? '−' : '⇄ '}${num2(t.amount)}</td></tr>`).join('') : '<tr><td colspan="7" class="muted">No transactions match.</td></tr>'}
+            <td class="r num amount nowrap ty-${esc(t.type.toLowerCase())}">${t.type === 'Income' || t.type === 'Refund' ? '+' : t.type === 'Expense' ? '−' : '⇄ '}${num2(t.amount)}</td></tr>`).join('') : '<tr><td colspan="7" class="muted">No transactions match.</td></tr>'}
         </tbody></table></div>
         <div class="small muted tx-foot">Add or edit transactions in the Fin Tracking sheet. The app picks them up within a minute, or press Refresh.</div>
       </div>`;
@@ -2331,7 +2339,7 @@
   }
 
   function exportFinCSV() {
-    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const q = csvCell;
     const head = ['date', 'type', 'source', 'to_source', 'category', 'subcategory', 'amount_sar', 'note'];
     const lines = (UI.ftxRows || []).map((t) => [t.date, t.type, t.source, t.to, t.category, t.sub, t.amount, t.note].map(q).join(','));
     download(`fin-transactions-${todayISO()}.csv`, '﻿' + [head.join(','), ...lines].join('\n'), 'text/csv');
@@ -2356,7 +2364,7 @@
     $('#modal-root').innerHTML = `<div class="overlay" data-act="close-modal-bg"><form class="modal" id="modal-form" novalidate>
       <div class="modal-head"><h3>${editing ? 'Edit' : 'New'} ${sc.label.toLowerCase()}${type !== 'txn' && type !== 'settings' && type !== 'biz' ? ` <span class="muted small">· ${esc(BIZ(biz)?.name)}</span>` : ''}</h3><button type="button" class="icon-btn" data-act="close-modal" aria-label="Close">${ic('x')}</button></div>
       <div class="modal-body">${fields.map(fieldHtml).join('')}</div>
-      <div class="modal-foot">${editing && sc.coll && type !== 'biz' ? `<button type="button" class="btn danger left" data-act="del" data-type="${type}" data-id="${item.id}">${ic('trash')} Delete</button>` : ''}
+      <div class="modal-foot">${editing && sc.coll && type !== 'biz' ? `<button type="button" class="btn danger left" data-act="del" data-type="${type}" data-id="${esc(item.id)}">${ic('trash')} Delete</button>` : ''}
         ${type === 'settings' ? `<button type="button" class="btn danger left" data-act="reset">Reset all data</button>` : ''}
         <button type="button" class="btn" data-act="close-modal">Cancel</button><button class="btn primary">${editing ? 'Save' : 'Create'}</button></div>
     </form></div>`;
@@ -2570,10 +2578,15 @@
       return;
     }
     if (t.dataset.ftx !== 'q') return;
-    UI.ftx.q = t.value;
-    const pos = t.selectionStart;
-    renderContent();
-    const n = $('[data-ftx="q"]'); if (n) { n.focus(); n.setSelectionRange(pos, pos); }
+    // the whole transaction table re-renders: wait for a pause in typing
+    clearTimeout(wqT);
+    wqT = setTimeout(() => {
+      const el = $('[data-ftx="q"]'); if (!el) return;
+      UI.ftx.q = el.value;
+      const pos = el.selectionStart;
+      renderContent();
+      const n = $('[data-ftx="q"]'); if (n) { n.focus(); n.setSelectionRange(pos, pos); }
+    }, 160);
   });
 
   let resizeT, lastW = innerWidth;
@@ -2675,11 +2688,13 @@
   })();
 
   /* tooltip — any element with data-tt */
+  // data-tt holds markup that was escaped when it was built (esc / ttRows); it is parsed only when the target changes
   const tip = $('#tooltip');
+  let tipFor = null;
   document.addEventListener('mousemove', (e) => {
     const t = e.target.closest?.('[data-tt]');
-    if (!t) { tip.classList.remove('show'); return; }
-    tip.innerHTML = t.dataset.tt; tip.classList.add('show');
+    if (!t) { if (tipFor) { tip.classList.remove('show'); tipFor = null; } return; }
+    if (t !== tipFor || !tip.classList.contains('show')) { tip.innerHTML = t.dataset.tt; tip.classList.add('show'); tipFor = t; }
     const r = tip.getBoundingClientRect();
     let x = e.clientX + 14, y = e.clientY + 14;
     if (x + r.width > innerWidth - 8) x = e.clientX - r.width - 14;
@@ -2688,13 +2703,15 @@
   });
 
   /* files */
+  // one CSV cell, quoted; text that a spreadsheet would run as a formula (= + - @) is kept as text
+  const csvCell = (v) => { let s = String(v ?? ''); if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
   function download(name, text, mime) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type: mime }));
     a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
   function exportCSV() {
-    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const q = csvCell;
     const head = ['date', 'business', 'type', 'category', 'amount', 'currency', `amount_${S.settings.baseCurrency}`, 'note'];
     const lines = S.txns.slice().sort((a, b) => a.date.localeCompare(b.date)).map((t) => [t.date, BIZ(t.biz)?.name, t.type, t.category, t.amount, t.currency, toBase(t.amount, t.currency).toFixed(2), t.note].map(q).join(','));
     download(`bpu-transactions-${todayISO()}.csv`, '﻿' + [head.join(','), ...lines].join('\n'), 'text/csv');

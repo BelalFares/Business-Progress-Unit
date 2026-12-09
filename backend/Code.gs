@@ -141,10 +141,16 @@ function bootstrap_(user) {
 
 /** Light poll: returns the business state only if it changed, and the finance data only if the sheet changed. */
 function sync_(rev, finRev) {
-  const st = readState_();
-  const out = { rev: st.rev, fin: finSafe_(finRev || '') };
-  if (Number(rev) !== st.rev) out.state = st.state;
+  const cur = readRev_(); // one cell: the whole State is read only when it changed
+  const out = { rev: cur, fin: finSafe_(finRev || '') };
+  if (Number(rev) !== cur) { const st = readState_(); out.rev = st.rev; out.state = st.state; }
   return out;
+}
+
+function readRev_() {
+  const sh = tab_(TAB.state);
+  if (!sh) throw new Error('State tab missing: run setup() once from the Apps Script editor.');
+  return Number(sh.getRange(1, 2).getValue()) || 0;
 }
 
 function save_(user, rev, state) {
@@ -234,6 +240,9 @@ function readFin_() {
 
 // ------------------------------------------------------------------ plan sheets (read-only)
 const PLAN_MAX_ROWS = 600, PLAN_MAX_COLS = 30, STORE_MAX_ROWS = 3000;
+// the business-sheet tabs the app writes, and the ID header in column A of each (as in the app's STORE_TABS)
+const STORE_TABS = { Milestones: 'Milestone ID', Actions: 'Action ID', Decisions: 'Decision ID', Log: 'Log ID', Dependencies: 'Dependency ID',
+  Risks: 'Risk ID', People: 'Person ID', Transactions: 'Transaction ID', History: 'History ID' };
 
 /**
  * Every tab of a sheet linked to a business. Filters and hidden rows do not apply.
@@ -248,12 +257,14 @@ function plan_(biz, which) {
   const m = /\/d\/([a-zA-Z0-9_-]{20,})/.exec(String((which === 'store' ? b.store : which === 'monitor' ? b.monitor : b.sheet) || ''));
   if (!m) return { linked: false };
   const id = m[1];
+  if (id === SpreadsheetApp.getActive().getId()) throw new Error('Refused: that link is Command Center Data itself (access list, settings, sign-in log).');
+  const maxRows = which === 'store' ? STORE_MAX_ROWS : PLAN_MAX_ROWS; // a business sheet is read as far as it is written
   let meta;
   try { meta = Sheets.Spreadsheets.get(id, { fields: 'properties.title,sheets.properties(title,sheetId)' }); }
   catch (e) { throw new Error('Cannot open the ' + ({ store: 'business', monitor: 'monitoring', sheet: 'plan' })[which] + ' sheet (' + String(e.message || e) + '). Check the link on the business.'); }
   const tabs = meta.sheets.map(function (s) { return s.properties; });
   const res = Sheets.Spreadsheets.Values.batchGet(id, {
-    ranges: tabs.map(function (t) { return "'" + t.title.replace(/'/g, "''") + "'!A1:" + col_(PLAN_MAX_COLS) + PLAN_MAX_ROWS; }),
+    ranges: tabs.map(function (t) { return "'" + t.title.replace(/'/g, "''") + "'!A1:" + col_(PLAN_MAX_COLS) + maxRows; }),
     valueRenderOption: raw ? 'UNFORMATTED_VALUE' : 'FORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER',
   });
   const sheets = (res.valueRanges || []).map(function (vr, i) {
@@ -276,6 +287,11 @@ function storeWrite_(user, biz, ops, kv) {
   if (!m) throw new Error('No business sheet is linked to ' + b.name + '.');
   const id = m[1];
   if (id === finSheetId_()) throw new Error('Refused: that link is the Fin Tracking sheet, which is never written to.');
+  if (id === SpreadsheetApp.getActive().getId()) throw new Error('Refused: that link is Command Center Data itself.');
+  // only the app's own tabs, each with its own ID header: never Access, Settings or any other tab of the linked sheet
+  (ops || []).forEach(function (op) {
+    if (!op || !STORE_TABS.hasOwnProperty(op.tab) || STORE_TABS[op.tab] !== op.id) throw new Error('Refused: "' + (op && op.tab) + '" is not a business-sheet tab the app writes.');
+  });
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
@@ -299,11 +315,19 @@ function storeWrite_(user, biz, ops, kv) {
       const at = {}; let last = h;
       for (let i = h + 1; i < vals.length; i++) { const k = String((vals[i] || [])[0] || '').trim(); if (k) at[k] = i; if ((vals[i] || []).some(function (x) { return String(x).trim(); })) last = i; }
       (op.upserts || []).forEach(function (rec) {
+        if (!rec || typeof rec !== 'object') return;
         const key = String(rec[op.id] || '').trim(); if (!key) return;
         const i = at.hasOwnProperty(key) ? at[key] : (at[key] = ++last);
-        const old = vals[i] || [];
-        const row = head.map(function (hn, j) { return rec.hasOwnProperty(hn) ? enc(rec[hn]) : (old[j] === undefined ? '' : old[j]); });
-        data.push({ range: q(op.tab) + '!A' + (i + 1), values: [row] }); n++;
+        // only the app's columns are written, in runs of adjacent cells: columns (and formulas) you add yourself are left alone
+        let run = null;
+        head.forEach(function (hn, j) {
+          const mine = hn && rec.hasOwnProperty(hn);
+          if (mine && run && run.end === j - 1) { run.vals.push(enc(rec[hn])); run.end = j; return; }
+          if (run) { data.push({ range: q(op.tab) + '!' + col_(run.start + 1) + (i + 1), values: [run.vals] }); run = null; }
+          if (mine) run = { start: j, end: j, vals: [enc(rec[hn])] };
+        });
+        if (run) data.push({ range: q(op.tab) + '!' + col_(run.start + 1) + (i + 1), values: [run.vals] });
+        n++;
       });
       (op.deletes || []).forEach(function (key) { if (at.hasOwnProperty(key) && at[key] <= h + vals.length) drops.push({ sheetId: gid[op.tab], row: at[key] }); });
     });
