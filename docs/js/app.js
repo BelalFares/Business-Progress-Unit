@@ -408,7 +408,7 @@
 
   /* ---------------- privacy: money figures are masked where they are formatted ---------------- */
   const PV = '•••••';
-  const masked = () => UI.priv && !UI.peek;
+  const masked = () => UI.priv && !UI.peek && UI.tab === 'finance'; // private mode belongs to Financial Manager
   /* ---------------- money ---------------- */
   const toBase = (amt, cur) => (+amt || 0) * (S.settings.fx[cur] || 1) / (S.settings.fx[S.settings.baseCurrency] || 1);
   const money = (v, cur = S.settings.baseCurrency, compact) => {
@@ -674,7 +674,7 @@
         <button class="btn round ${tm.running ? '' : 'primary'}" data-act="timer" aria-label="${tm.running ? 'Stop' : 'Start'} timer">${ic(tm.running ? 'stop' : 'play')}</button>
       </div>
       ${syncBadge()}
-      <button class="btn round ghost pv-btn ${UI.priv ? 'on' : ''}" id="pv-btn" aria-pressed="${UI.priv}" title="${UI.priv ? 'Private mode is on: amounts are hidden. Click to show them, or press and hold to peek' : 'Hide amounts (H)'}" aria-label="${UI.priv ? 'Show amounts' : 'Hide amounts'}">${ic(UI.priv ? 'eyeoff' : 'eye')}${UI.priv ? '<span class="pv-label">Private</span>' : ''}</button>
+      ${UI.tab === 'finance' ? `<button class="btn round ghost pv-btn ${UI.priv ? 'on' : ''}" id="pv-btn" aria-pressed="${UI.priv}" title="${UI.priv ? 'Private mode is on: amounts are hidden. Click to show them, or press and hold to peek' : 'Hide amounts (H)'}" aria-label="${UI.priv ? 'Show amounts' : 'Hide amounts'}">${ic(UI.priv ? 'eyeoff' : 'eye')}${UI.priv ? '<span class="pv-label">Private</span>' : ''}</button>` : ''}
       ${(() => { const p = themePref(), i = THEMES.findIndex(([k]) => k === p), nx = THEMES[(i + 1) % 3]; return `<button class="btn round ghost" data-act="theme" title="Theme: ${THEMES[i][1]} · click for ${nx[1]}" aria-label="Theme: ${THEMES[i][1]}. Switch to ${nx[1]}">${ic(THEMES[i][2])}</button>`; })()}`;
   }
   function clockText() {
@@ -2666,7 +2666,7 @@
     });
     document.addEventListener('keydown', (e) => {
       if ((e.key !== 'h' && e.key !== 'H') || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
-      if (e.target.closest?.('input, textarea, select, [contenteditable]') || document.body.classList.contains('signed-out')) return;
+      if (UI.tab !== 'finance' || e.target.closest?.('input, textarea, select, [contenteditable]') || document.body.classList.contains('signed-out')) return;
       e.preventDefault(); setPrivate(!UI.priv);
     });
     // leaving the page with amounts showing? they are hidden again by the time you come back

@@ -1477,7 +1477,7 @@ h4.grp span { display: inline-grid; place-items: center; min-width: 18px; height
   -webkit-background-clip: text; background-clip: text; animation: pvShimmer 3.6s linear infinite; user-select: none; }
 .hero .pv-mask, .fin-statement .pv-mask { background-image: linear-gradient(100deg, rgba(255,255,255,.55) 38%, var(--wink, #fff) 50%, rgba(255,255,255,.55) 62%); }
 @keyframes pvShimmer { from { background-position: 100% 0; } to { background-position: -200% 0; } }
-.app.private .content svg .axis-text { letter-spacing: .1em; }
+.app.private[data-world="wealth"] .content svg .axis-text { letter-spacing: .1em; }
 
 /* the eye in the top bar; when on, a glowing "Private" pill */
 .pv-btn.on { width: auto; padding: 0 12px 0 10px; gap: 6px; border-radius: 99px; color: var(--accent);
@@ -1502,6 +1502,6 @@ h4.grp span { display: inline-grid; place-items: center; min-width: 18px; height
 @keyframes pvSeal { 0% { transform: scale(.4); opacity: 0; } 30% { transform: scale(1.06); opacity: 1; } 55% { transform: scale(1); opacity: 1; } 100% { transform: scale(.85); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .pv-mask { animation: none; } .pv-sweep { animation-duration: .01s; } .pv-sweep::after, .pv-seal { display: none; } }
 /* no green or red either: the colour would tell whether a balance is up or down */
-.app.private:not(.peeking) .content :is(.neg, .pos, .kpi.neg .value, .kpi.pos .value, .big.neg, .big.pos, .krow.pos b, .krow.neg b, td.pos, td.neg, b.pos, b.neg) { color: inherit; }
-.app.private:not(.peeking) .content .kpi :is(.neg, .pos) .value, .app.private:not(.peeking) .content .kpi.pos .value, .app.private:not(.peeking) .content .kpi.neg .value { color: var(--text-primary); }
+.app.private[data-world="wealth"]:not(.peeking) .content :is(.neg, .pos, .kpi.neg .value, .kpi.pos .value, .big.neg, .big.pos, .krow.pos b, .krow.neg b, td.pos, td.neg, b.pos, b.neg) { color: inherit; }
+.app.private[data-world="wealth"]:not(.peeking) .content .kpi :is(.neg, .pos) .value, .app.private[data-world="wealth"]:not(.peeking) .content .kpi.pos .value, .app.private[data-world="wealth"]:not(.peeking) .content .kpi.neg .value { color: var(--text-primary); }
 .fs-item b { white-space: nowrap; }
