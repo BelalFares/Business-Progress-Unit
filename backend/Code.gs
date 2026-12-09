@@ -5,8 +5,9 @@
  *  - Finance: reads the Fin Tracking Google Sheet READ-ONLY and returns its data plus computed stats.
  *    No code path writes to it, and storeWrite_ refuses it by ID. FinEngine.gs (a copy of
  *    docs/js/fin-engine.js) does the maths.
- *  - Linked sheets: a business can link a "plan sheet" (technical plan) and a "monitoring sheet" (the master
- *    copy of its meetings, actions, people...). Both are read READ-ONLY.
+ *  - Linked sheets: a business can link a "plan sheet" (technical plan), a "monitoring sheet" (the master
+ *    copy of its meetings, actions, people...) and an "operations sheet" (sales, products, production,
+ *    stock, purchases, expenses...). All three are read READ-ONLY.
  *  - Business sheet ("store"): a business can link its own sheet as the master copy of its records. It is
  *    read like the others, and the app writes its changes back row by row (matched on the ID in column A).
  *    It is the only sheet the script ever writes to besides this one.
@@ -37,7 +38,7 @@ function doPost(e) {
       case 'bootstrap': data = bootstrap_(user); break;
       case 'sync':      data = sync_(req.rev, req.finRev); break;
       case 'fin':       data = finSafe_(''); break;
-      case 'plan':      data = plan_(req.biz, req.which === 'monitor' || req.which === 'store' ? req.which : 'sheet'); break;
+      case 'plan':      data = plan_(req.biz, ['monitor', 'store', 'ops'].indexOf(req.which) >= 0 ? req.which : 'sheet'); break;
       case 'storewrite': data = storeWrite_(user, req.biz, req.ops, req.kv); break;
       case 'save':      data = save_(user, req.rev, req.state); break;
       case 'seed':      data = { state: seed_() }; break;
@@ -246,22 +247,23 @@ const STORE_TABS = { Milestones: 'Milestone ID', Actions: 'Action ID', Decisions
 
 /**
  * Every tab of a sheet linked to a business. Filters and hidden rows do not apply.
- * which = 'sheet' (plan sheet, text as displayed) or 'monitor' (monitoring sheet, raw values: dates and
- * times as serial numbers, so they read the same whatever their display format).
+ * which = 'sheet' (plan sheet, text as displayed), or, as raw values (numbers stay numbers; dates and times
+ * as serial numbers, so they read the same whatever their display format): 'monitor' (monitoring sheet),
+ * 'store' (business sheet) or 'ops' (operations sheet: sales, products, production, stock… read only).
  */
 function plan_(biz, which) {
   const st = readState_().state || {};
   const b = (st.businesses || []).filter(function (x) { return x && x.id === biz; })[0];
   if (!b) throw new Error('Unknown business.');
   const raw = which !== 'sheet';
-  const m = /\/d\/([a-zA-Z0-9_-]{20,})/.exec(String((which === 'store' ? b.store : which === 'monitor' ? b.monitor : b.sheet) || ''));
+  const m = /\/d\/([a-zA-Z0-9_-]{20,})/.exec(String(({ store: b.store, monitor: b.monitor, ops: b.ops })[which] || (which === 'sheet' ? b.sheet : '') || ''));
   if (!m) return { linked: false };
   const id = m[1];
   if (id === SpreadsheetApp.getActive().getId()) throw new Error('Refused: that link is Command Center Data itself (access list, settings, sign-in log).');
   const maxRows = which === 'store' ? STORE_MAX_ROWS : PLAN_MAX_ROWS; // a business sheet is read as far as it is written
   let meta;
   try { meta = Sheets.Spreadsheets.get(id, { fields: 'properties.title,sheets.properties(title,sheetId)' }); }
-  catch (e) { throw new Error('Cannot open the ' + ({ store: 'business', monitor: 'monitoring', sheet: 'plan' })[which] + ' sheet (' + String(e.message || e) + '). Check the link on the business.'); }
+  catch (e) { throw new Error('Cannot open the ' + ({ store: 'business', monitor: 'monitoring', sheet: 'plan', ops: 'operations' })[which] + ' sheet (' + String(e.message || e) + '). Check the link on the business.'); }
   const tabs = meta.sheets.map(function (s) { return s.properties; });
   const res = Sheets.Spreadsheets.Values.batchGet(id, {
     ranges: tabs.map(function (t) { return "'" + t.title.replace(/'/g, "''") + "'!A1:" + col_(PLAN_MAX_COLS) + maxRows; }),

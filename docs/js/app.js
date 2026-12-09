@@ -364,7 +364,7 @@
     // sheets (names and contacts of other people). Only display preferences stay.
     Object.keys(localStorage).filter((k) => (k === KEY || k.startsWith(KEY + '.')) && !DEVICE_PREFS.includes(k)).forEach((k) => localStorage.removeItem(k));
     Object.values(UI.stores || {}).forEach((P) => P && clearTimeout(P.timer));
-    Object.assign(UI, { mons: {}, plans: {}, stores: {}, wf: {}, ftx: { q: '', scope: '', type: '', source: '', category: '', sub: '' }, ftxRows: null, finPeriod: '', peek: false });
+    Object.assign(UI, { mons: {}, plans: {}, stores: {}, ops: {}, wf: {}, ftx: { q: '', scope: '', type: '', source: '', category: '', sub: '' }, ftxRows: null, finPeriod: '', peek: false });
     S = EMPTY();
     if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
     showSignIn(msg);
@@ -556,7 +556,8 @@
       { k: 'budget', label: `Budget (${S.settings.baseCurrency})`, type: 'number', help: 'Planned total spend to compare against in Financial Manager.' },
       ...(isWorkBiz(b) ? [{ k: 'sheet', label: 'Plan sheet (Google Sheets link)', full: 1, help: 'Read live and read-only in Data & models. Kept in your Drive data only.' },
         { k: 'monitor', label: 'Monitoring sheet (Google Sheets link)', full: 1, help: 'The master copy of meetings, actions, people… When set, this tab is read from it and edited only in Sheets.' }]
-        : [{ k: 'store', label: 'Business sheet (Google Sheets link)', full: 1, help: 'The master copy of this business: the app reads it and writes every change back into it. Kept in your Drive data only.' }]),
+        : [{ k: 'store', label: 'Business sheet (Google Sheets link)', full: 1, help: 'The master copy of this business: the app reads it and writes every change back into it. Kept in your Drive data only.' },
+          { k: 'ops', label: 'Operations sheet (Google Sheets link)', full: 1, help: 'Sales, products, production, stock, purchases, expenses, suppliers and factories. Read live and read-only: the app never changes it.' }]),
     ] },
     settings: { label: 'Settings', fields: () => [
       { k: 'theme', label: 'Theme (this device)', type: 'select', options: opt(THEMES.map(([k, l]) => [k, l === 'System' ? 'System (follow the device)' : l])) },
@@ -702,6 +703,7 @@
     const cb = BIZ(UI.tab);
     if (isMastered(cb?.id)) setTimeout(() => loadMonitor(cb.id), 0);
     if (isStored(cb?.id)) setTimeout(() => loadStore(cb.id), 0);
+    if (hasOps(cb?.id)) setTimeout(() => loadOps(cb.id), 0);
     if (cb?.kind === 'job' && cb.sheet && ['overview', 'plan'].includes(UI.sub[cb.id] || 'overview')) setTimeout(() => loadPlan(cb.id), 0);
     const w = UI.tab === 'finance' ? FIN_WORLD : worldOf(cb);
     el.style.setProperty('--biz', w ? 'var(--wbiz)' : bizColor(UI.tab));
@@ -964,9 +966,12 @@
     const work = b.kind === 'job';
     const counts = { milestones: of('milestones', b.id).length, actions: m.open, decisions: m.pendingDecisions, deps: m.waiting,
       meetings: work ? meetingsOf(b.id).filter(isUpcoming).length : 0, questions: of('questions', b.id).filter((q) => q.status === 'open').length };
-    const subs = work ? WORK_SUBS : SUBS;
+    const ops = hasOps(b.id), O = ops ? opsOf(b.id) : null;
+    if (O) { counts.production = O.production.filter(prodLate).length; counts.materials = O.materials.filter((x) => /out|low/i.test(x.status)).length; }
+    const subs = work ? WORK_SUBS : ops ? [...OPS_SUBS, ...SUBS.slice(1)] : SUBS;
     const sub = subs.some(([k]) => k === (UI.sub[b.id] || 'overview')) ? (UI.sub[b.id] || 'overview') : 'overview';
-    const spent = spentOn(b.id);
+    // money out: the operations sheet's own total when there is one, otherwise the business's transactions
+    const spent = O && O.dash.out != null ? O.dash.out : spentOn(b.id);
     const mastered = isMastered(b.id), stored = isStored(b.id);
     const sheetUrl = mastered ? monState(b.id).data?.url : stored ? storeState(b.id).data?.url : '';
     return `
@@ -986,22 +991,25 @@
             ${b.partner ? `<span class="pill">${ic('users')} ${esc(b.partner)} · ${b.share === '' || b.share == null ? 'share to be agreed' : `my share ${b.share}%`}</span>` : ''}
             <span class="pill">${ic('flag')} ${heroNext(b, m)}</span>
             <span class="pill" title="Logged and timed this week">${ic('clock')} ${fmtMin(m.weekMin)} this week</span>
-            ${b.budget ? `<span class="pill ${spent > b.budget ? 'bad' : ''}">${ic('wallet')} ${money(spent, undefined, 1)} / ${money(b.budget, undefined, 1)}</span>` : ''}
+            ${b.budget ? `<span class="pill ${spent > b.budget ? 'bad' : ''}" title="${O ? 'Money out (operations sheet) of the budget' : 'Spent of the budget'}">${ic('wallet')} ${money(spent, undefined, 1)} / ${money(b.budget, undefined, 1)}</span>` : ''}
             ${mastered ? monPill(b) : ''}
             ${stored ? storePill(b) : ''}
+            ${ops ? opsPill(b) : ''}
           </div>
         <div class="hero-actions">
           <button class="btn" data-act="add" data-type="log">${ic('clock')} Log</button>
           ${mastered ? (sheetUrl ? `<a class="btn primary" href="${esc(sheetUrl)}" target="_blank" rel="noopener">${ic('edit')} Edit in Sheets</a>` : '')
             : `<button class="btn primary" data-act="add" data-type="action">${ic('plus')} Action</button>`}
           ${sheetUrl && !mastered ? `<a class="icon-btn" href="${esc(sheetUrl)}" target="_blank" rel="noopener" title="Open the business sheet" aria-label="Open the business sheet">${ic('file')}</a>` : ''}
-          ${mastered || stored ? `<button class="icon-btn" data-act="${mastered ? 'mon-refresh' : 'store-refresh'}" title="Read the sheet again" aria-label="Read the sheet again">${ic('refresh')}</button>` : ''}
+          ${ops && opsState(b.id).data?.url ? `<a class="icon-btn" href="${esc(opsState(b.id).data.url)}" target="_blank" rel="noopener" title="Open the operations sheet" aria-label="Open the operations sheet">${ic('monitor')}</a>` : ''}
+          ${mastered || stored || ops ? `<button class="icon-btn" data-act="${mastered ? 'mon-refresh' : 'store-refresh'}" title="Read the sheet${stored && ops ? 's' : ''} again" aria-label="Read the sheet again">${ic('refresh')}</button>` : ''}
           <button class="icon-btn" data-act="edit-biz" title="Edit business" aria-label="Edit business">${ic('edit')}</button>
         </div>
       </section>
-      <nav class="subtabs">${subs.map(([k, l]) => `<button class="subtab ${sub === k ? 'active' : ''}" data-act="sub" data-id="${k}">${l}${counts[k] ? `<span class="c">${counts[k]}</span>` : ''}</button>`).join('')}</nav>
-      ${({ overview: work ? workOverview : overviewView, milestones: milestonesView, actions: actionsView, decisions: decisionsView, log: logView, deps: depsView, team: teamView,
-        meetings: meetingsView, questions: questionsView, people: peopleView, knowledge: knowledgeView, plan: planView })[sub](b, m)}`;
+      <nav class="subtabs">${subs.map(([k, l]) => `${ops && k === 'milestones' ? '<span class="subtab-sep" aria-hidden="true"></span>' : ''}<button class="subtab ${sub === k ? 'active' : ''}" data-act="sub" data-id="${k}">${l}${counts[k] ? `<span class="c ${k === 'production' ? 'bad' : ''}">${counts[k]}</span>` : ''}</button>`).join('')}</nav>
+      ${({ overview: work ? workOverview : ops ? opsOverview : overviewView, milestones: milestonesView, actions: actionsView, decisions: decisionsView, log: logView, deps: depsView, team: teamView,
+        meetings: meetingsView, questions: questionsView, people: peopleView, knowledge: knowledgeView, plan: planView,
+        sales: opsSales, products: opsProducts, production: opsProduction, materials: opsMaterials, money: opsMoney, partners: opsPartners })[sub](b, m)}`;
   }
 
   /** the next thing on a business's calendar: a meeting (when it has them) or its next milestone */
@@ -1063,10 +1071,32 @@
       .slice(0, n);
   }
 
-  function overviewView(b, m) {
+  function roadmapCard(b) {
     const ms = of('milestones', b.id).sort((x, y) => (x.due || '9').localeCompare(y.due || '9'));
+    return `<div class="card">
+            <div class="card-head"><h3>Milestone roadmap</h3><button class="btn sm ghost" data-act="sub" data-id="milestones">View all</button></div>
+            ${ms.length ? `<div class="timeline">${ms.map((x) => {
+              const late = x.status !== 'done' && x.due && x.due < todayISO();
+              return `<div class="tl-item ${x.status === 'done' ? 'done' : x.status === 'active' ? 'active' : ''} ${late || x.status === 'at-risk' ? 'risk' : ''}">
+                <div class="flex"><span class="t">${esc(x.title)}</span><span class="spacer"></span><span class="small num muted">${msProgress(x)}%</span></div>
+                <div class="m">${dueText(x.due, x.status === 'done')}</div></div>`;
+            }).join('')}</div>` : '<div class="empty">No milestones yet</div>'}
+          </div>`;
+  }
+  function waitingCard(b) {
     const waiting = of('deps', b.id).filter((d) => d.status !== 'resolved');
     const blocked = of('actions', b.id).filter(isBlocked);
+    return `<div class="card">
+            <div class="card-head"><h3>Waiting on</h3><span class="sub">${waiting.length + blocked.length} item${waiting.length + blocked.length === 1 ? '' : 's'}</span></div>
+            <div class="list">
+              ${waiting.map((d) => `<div class="row"><span class="pill warn">${d.type === 'cross' ? 'Cross' : d.type === 'external' ? 'External' : 'Internal'}</span><div class="grow"><div class="title">${esc(d.title)}</div><div class="meta"><span>${esc(d.party)}</span><span>${dueText(d.expected)}</span></div></div></div>`).join('')}
+              ${blocked.map((a) => `<div class="row"><span class="lock">${ic('lock')}</span><div class="grow"><div class="title">${esc(a.title)}</div><div class="meta">${unmetDeps(a).length ? 'waits on ' + esc(unmetDeps(a).map((x) => x.title).join(', ')) : 'marked blocked'}</div></div></div>`).join('')}
+              ${!waiting.length && !blocked.length ? '<div class="muted small">Nothing blocking — clear runway.</div>' : ''}
+            </div>
+          </div>`;
+  }
+
+  function overviewView(b, m) {
     const next = nextActions(b.id);
     return `
       <div class="grid kpis">
@@ -1087,24 +1117,8 @@
           ${timeCard(b)}
         </div>
         <div class="stack">
-          <div class="card">
-            <div class="card-head"><h3>Milestone roadmap</h3><button class="btn sm ghost" data-act="sub" data-id="milestones">View all</button></div>
-            ${ms.length ? `<div class="timeline">${ms.map((x) => {
-              const late = x.status !== 'done' && x.due && x.due < todayISO();
-              return `<div class="tl-item ${x.status === 'done' ? 'done' : x.status === 'active' ? 'active' : ''} ${late || x.status === 'at-risk' ? 'risk' : ''}">
-                <div class="flex"><span class="t">${esc(x.title)}</span><span class="spacer"></span><span class="small num muted">${msProgress(x)}%</span></div>
-                <div class="m">${dueText(x.due, x.status === 'done')}</div></div>`;
-            }).join('')}</div>` : '<div class="empty">No milestones yet</div>'}
-          </div>
-          <div class="card">
-            <div class="card-head"><h3>Waiting on</h3><span class="sub">${waiting.length + blocked.length} item${waiting.length + blocked.length === 1 ? '' : 's'}</span></div>
-            <div class="list">
-              ${waiting.map((d) => `<div class="row"><span class="pill warn">${d.type === 'cross' ? 'Cross' : d.type === 'external' ? 'External' : 'Internal'}</span><div class="grow"><div class="title">${esc(d.title)}</div><div class="meta"><span>${esc(d.party)}</span><span>${dueText(d.expected)}</span></div></div></div>`).join('')}
-              ${blocked.map((a) => `<div class="row"><span class="lock">${ic('lock')}</span><div class="grow"><div class="title">${esc(a.title)}</div><div class="meta">${unmetDeps(a).length ? 'waits on ' + esc(unmetDeps(a).map((x) => x.title).join(', ')) : 'marked blocked'}</div></div></div>`).join('')}
-              ${!waiting.length && !blocked.length ? '<div class="muted small">Nothing blocking — clear runway.</div>' : ''}
-            </div>
-          </div>
-
+          ${roadmapCard(b)}
+          ${waitingCard(b)}
         </div>
       </div>`;
   }
@@ -1674,9 +1688,24 @@
       const d = await api('plan', { biz, which: 'store' });
       if (d.linked === false) throw new Error('No business sheet link is saved on this business yet.');
       if (P.timer || P.writing) return; // a change was made meanwhile: it is written first, then read again
-      P.data = d; P.parsed = parseStore(d, biz); P.link = BIZ(biz).store;
-      applyStore(biz);
-      if (force) toast(`${d.name} read`);
+      const b = BIZ(biz), parsed = parseStore(d, biz);
+      P.data = d; P.parsed = parsed; P.link = b.store;
+      // A newly linked sheet that is still empty (headers only) takes the records the business already has,
+      // instead of wiping them: they are all written into it. Only the first read of a link can do this,
+      // so rows you later delete in the sheet stay deleted.
+      const blank = STORE_TABS.every(([, c]) => !parsed.recs[c].length) && !Object.values(parsed.kv).some((v) => v !== '' && v != null);
+      const mine = STORE_TABS.reduce((s, [, c]) => s + of(c, biz).length, 0);
+      if (blank && mine && b.storeSeen !== b.store) {
+        b.storeSeen = b.store;
+        P.base = { $kv: Object.fromEntries(STORE_KV.map(([l]) => [l, ''])) };
+        STORE_TABS.forEach(([tab]) => { P.base[tab] = {}; });
+        save(); // writeStore sends every record and the Business values, as changes from an empty sheet
+        toast(`${d.name} is empty: writing this business's ${mine} records into it`);
+      } else {
+        b.storeSeen = b.store; // saved by applyStore
+        applyStore(biz);
+        if (force) toast(`${d.name} read`);
+      }
     } catch (e) { P.error = e.message; if (force) toast(e.message, true); }
     finally { P.loading = false; if (UI.tab === biz) render(); else renderSidebar(); }
   }
@@ -1752,6 +1781,494 @@
       <div class="modal-body"><ul class="check-list">${w.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>
       <div class="modal-foot">${P.data?.url ? `<a class="btn primary" href="${esc(P.data.url)}" target="_blank" rel="noopener">${ic('edit')} Open the sheet</a>` : ''}<button type="button" class="btn" data-act="close-modal">Close</button></div>
     </div></div>`;
+  }
+
+  /* ================= operations sheet ("ops"): a venture's operating workbook, read live and read-only =================
+     One tab each for Dashboard, Monthly, Sales, Products, Production, Warehouse, Materials, Purchases, Expenses,
+     Suppliers and Factories. Every total shown is the workbook's own (its Dashboard and Monthly formulas); the app
+     adds only counts and plain sums of rows. Tabs, headers and Dashboard labels are found by name, never by cell. */
+  const OPS_SUBS = [['overview', 'Overview'], ['sales', 'Sales'], ['products', 'Products'], ['production', 'Production'], ['materials', 'Materials'], ['money', 'Money'], ['partners', 'Partners']];
+  const hasOps = (biz) => { const b = BIZ(biz); return !!(b && b.kind !== 'job' && b.ops); };
+  function opsState(biz) {
+    UI.ops = UI.ops || {};
+    if (!UI.ops[biz]) UI.ops[biz] = { data: readJSON(KEY + '.ops.' + biz), link: BIZ(biz)?.ops };
+    return UI.ops[biz];
+  }
+  async function loadOps(biz, force) {
+    const P = opsState(biz);
+    if (P.loading || !hasOps(biz)) return;
+    if (!force && Date.now() - (P.at || 0) < 120000) return; // at most every 2 minutes, and not in a loop after a failure
+    if (Cloud.dirty || Cloud.pushing) { setTimeout(() => loadOps(biz, force), 1200); return; } // the server reads the link from saved data
+    if (!CLOUD || !Cloud.session) { P.error = 'Sign in to read the operations sheet.'; return; }
+    P.loading = true; P.at = Date.now(); P.error = '';
+    try {
+      const d = await api('plan', { biz, which: 'ops' });
+      if (d.linked === false) throw new Error('The connector sent no operations sheet. With the link saved on this business, this means the connector is older than the app: paste the latest Code.gs into Apps Script and deploy a new version.');
+      P.data = d; P.model = null; P.link = BIZ(biz)?.ops;
+      try { localStorage.setItem(KEY + '.ops.' + biz, JSON.stringify(d)); } catch (e) { /* too big for the local copy: memory only */ }
+      if (force) toast(`${d.name} read`);
+    } catch (e) { if (!e.stale) { P.error = e.message; if (force) toast(e.message, true); } }
+    finally { P.loading = false; if (UI.tab === biz) render(); else renderSidebar(); }
+  }
+  function opsOf(biz) {
+    const P = opsState(biz);
+    if (!P.data?.sheets) return null;
+    if (!P.model) { try { P.model = opsParse(P.data); } catch (e) { console.error(e); P.error = 'The operations sheet could not be read: ' + e.message; return null; } }
+    return P.model;
+  }
+
+  const oNum = (v) => {
+    if (typeof v === 'number') return isFinite(v) ? v : 0;
+    const s = monTxt(v); if (!s) return 0;
+    const n = parseFloat(s.replace(/[^\d.\-]/g, ''));
+    return isNaN(n) ? 0 : /^\(.*\)$/.test(s) ? -Math.abs(n) : n;
+  };
+  // a phone kept as a number loses its leading 0 (Egyptian mobiles: 01x… → 1x…)
+  const oPhone = (v) => (typeof v === 'number' ? (String(v).length === 10 ? '0' + v : String(v)) : monTxt(v));
+  const sumBy = (arr, f) => arr.reduce((s, x) => s + (+f(x) || 0), 0);
+  const groupBy = (arr, f) => arr.reduce((m, x) => { const k = f(x); (m[k] = m[k] || []).push(x); return m; }, {});
+  const plural = (n, w, ws) => `${n.toLocaleString('en-US')} ${n === 1 ? w : ws || w + 's'}`;
+  const listText = (xs) => xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1];
+  // the Dashboard's figures, found by the label on their left (the first one with a number beside it)
+  const OPS_DASH = {
+    revenue: 'Revenue (Delivered orders)', orders: 'Orders Delivered', units: 'Units Sold', aov: 'Average Order Value', cogs: 'COGS (cost of items sold)',
+    fees: 'Shopify / Payment Fees', gross: 'Gross Profit', opex: 'Operating Expenses', net: 'NET PROFIT', margin: 'Net Margin',
+    cod: 'Cash Pending', returns: 'Return Rate', purchases: 'Spent on Purchases', expenses: 'All Expenses Paid', out: 'Total Money Out',
+    finished: 'Finished Products Stock Value', matValue: 'Materials Stock Value', openValue: 'Open Production Value', produced: 'Units Produced',
+    inStock: 'Units in Stock', cogsSpend: 'Total COGS Spend', lowProducts: 'Products LOW stock', outProducts: 'Products OUT of stock',
+    lowMaterials: 'Materials LOW', openOrders: 'Open Production Orders', lateOrders: 'Overdue Production Orders', pending: 'Orders Pending Delivery',
+    unknownIds: 'Unknown Product IDs', unpaidPurchases: 'Unpaid Purchases', unpaidExpenses: 'Unpaid Expenses',
+  };
+  function numBeside(values, label) {
+    const l = label.toLowerCase();
+    for (const row of values || []) for (let i = 0; i < row.length; i++) {
+      if (!monTxt(row[i]).toLowerCase().startsWith(l)) continue;
+      for (let j = i + 1; j < Math.min(row.length, i + 4); j++) { const x = row[j]; if (typeof x === 'number') return x; if (monTxt(x)) break; }
+    }
+    return null;
+  }
+
+  function opsParse(D) {
+    const warns = [], T = {};
+    const tabOf = (name) => (D.sheets || []).find((s) => s.title.trim().toLowerCase() === name.toLowerCase());
+    const table = (name, first, keep) => {
+      const s = tabOf(name);
+      if (!s) { warns.push(`No "${name}" tab.`); return []; }
+      const v = s.values || [], h = v.findIndex((r) => monTxt(r[0]).toLowerCase() === first.toLowerCase());
+      // the tab's own instructions: the longer text line above its header row
+      T[name] = { gid: s.gid, values: v, note: monTxt((v.slice(1, Math.max(h, 1)).find((r) => monTxt(r[0]).length > 40) || [])[0]) };
+      if (h < 0) { warns.push(`${name}: header "${first}" not found in column A.`); return []; }
+      const head = v[h].map(monTxt), rows = [];
+      T[name].head = head;
+      for (let i = h + 1; i < v.length; i++) {
+        const r = v[i] || [], o = { _row: i + 1 };
+        head.forEach((k, j) => { if (k) o[k] = r[j] ?? ''; });
+        if (keep(o)) rows.push(o);
+      }
+      return rows;
+    };
+    // a row counts once it has one of these filled (template rows hold only formulas that give 0)
+    const any = (...ks) => (r) => ks.some((k) => monTxt(r[k]) !== '' && r[k] !== 0);
+    const dashV = tabOf('Dashboard')?.values;
+    if (!dashV) warns.push('No "Dashboard" tab: totals are not shown.');
+    else T.Dashboard = { gid: tabOf('Dashboard').gid };
+    const dash = Object.fromEntries(Object.entries(OPS_DASH).map(([k, l]) => [k, numBeside(dashV, l)]));
+
+    const products = table('Products', 'Product ID', any('Product ID', 'Product Name')).map((r) => {
+      const price = oNum(r['Selling Price']);
+      return { id: monTxt(r['Product ID']), name: monTxt(r['Product Name']) || monTxt(r['Product ID']), cat: monTxt(r.Category), size: monTxt(r.Size), color: monTxt(r.Color),
+        price, priced: price > 0, cost: oNum(r['Total Unit Cost']), opening: oNum(r['Opening Stock']), stock: oNum(r['Current Stock']), status: monTxt(r.Status), value: oNum(r['Stock Value']),
+        parts: [['Fabric', oNum(r['Fabric Cost'])], ['Factory', oNum(r['Factory Cost'])], ['Accessories', oNum(r['Accessories Cost'])], ['Packaging', oNum(r['Packaging Cost'])], ['Inbound shipping', oNum(r['Inbound Shipping'])]] };
+    });
+    const lowAt = numBeside(T.Products?.values, 'Low-stock alert');
+    const prodById = new Map(products.map((p) => [p.id, p]));
+    const suppliers = table('Suppliers', 'Supplier ID', any('Supplier Name')).map((r) => ({ id: monTxt(r['Supplier ID']), name: monTxt(r['Supplier Name']), type: monTxt(r['Material Type']), phone: oPhone(r.Phone), note: monTxt(r.Note || r.Notes), loc: monTxt(r.Location) }));
+    const factories = table('Factories', 'Factory ID', any('Factory Name')).map((r) => ({ id: monTxt(r['Factory ID']), name: monTxt(r['Factory Name']), loc: monTxt(r.Location), contact: monTxt(r['Contact Person']), phone: oPhone(r.Phone), type: monTxt(r['Product Type']), notes: monTxt(r.Notes || r.Note) }));
+    const supName = new Map(suppliers.map((s) => [s.id, s.name])), facName = new Map(factories.map((f) => [f.id, f.name]));
+    const production = table('Production', 'Production ID', any('Product ID', 'Qty Ordered')).map((r) => {
+      const pid = monTxt(r['Product ID']), pr = prodById.get(pid), qty = oNum(r['Qty Ordered']), done = oNum(r['Qty Completed']), status = monTxt(r.Status);
+      return { id: monTxt(r['Production ID']), pid, name: monTxt(r['Product Name']) || pr?.name || pid, size: pr?.size || '', fid: monTxt(r['Factory ID']),
+        date: monDate(r['Order Date']), due: monDate(r['Due Date']), qty, done, status, cost: oNum(r['Production Cost']),
+        open: !/complet|done|deliver|receiv|cancel/i.test(status) && done < qty };
+    });
+    const sales = table('Sales', 'Order Date', any('Order No', 'Product ID')).map((r) => ({
+      date: monDate(r['Order Date']), order: monTxt(r['Order No']), pid: monTxt(r['Product ID']), name: monTxt(r['Product Name']) || prodById.get(monTxt(r['Product ID']))?.name || monTxt(r['Product ID']),
+      size: monTxt(r.Size), qty: oNum(r.Qty), price: oNum(r['Unit Price']), disc: oNum(r.Discount), ship: oNum(r['Shipping Charged']), status: monTxt(r.Status),
+      method: monTxt(r['Payment Method']), fees: oNum(r['Shopify / Payment Fees'] ?? r.Fees), value: oNum(r['Order Value']), cost: oNum(r['Product Cost']), profit: oNum(r.Profit), notes: monTxt(r.Notes) }));
+    const warehouse = table('Warehouse', 'Movement ID', any('Item ID', 'Item Name', 'Qty In', 'Qty Out')).map((r) => ({
+      id: monTxt(r['Movement ID']), item: monTxt(r['Item ID']), name: monTxt(r['Item Name']), type: monTxt(r.Type), date: monDate(r.Date), qin: oNum(r['Qty In']), qout: oNum(r['Qty Out']),
+      unit: oNum(r['Unit Cost']), change: oNum(r['Value Change']), reason: monTxt(r.Reason) }));
+    const materials = table('Materials', 'Material ID', any('Material Name')).map((r) => ({
+      id: monTxt(r['Material ID']), sid: monTxt(r['Supplier ID']), name: monTxt(r['Material Name']), type: monTxt(r.Type) || 'Other', unit: monTxt(r.Unit), unitCost: oNum(r['Unit Cost']),
+      date: monDate(r.Date), opening: oNum(r['Opening Qty']), qty: oNum(r['Current Qty']), reorder: monTxt(r['Reorder Level']) === '' ? null : oNum(r['Reorder Level']), status: monTxt(r.Status), value: oNum(r['Stock Value']) }));
+    const purchases = table('Purchases', 'Purchase ID', any('Material ID', 'Qty', 'Total Cost')).map((r) => ({
+      id: monTxt(r['Purchase ID']), date: monDate(r.Date), sid: monTxt(r['Supplier ID']), mid: monTxt(r['Material ID']), name: monTxt(r['Material Name']),
+      qty: oNum(r.Qty), price: oNum(r['Unit Price']), total: oNum(r['Total Cost']), pay: monTxt(r['Payment Status']), notes: monTxt(r.Notes) }));
+    const expenses = table('Expenses', 'Expense ID', any('Category', 'Amount')).map((r) => ({
+      id: monTxt(r['Expense ID']), date: monDate(r.Date), cat: monTxt(r.Category) || 'Other', sub: monTxt(r['Sub-Category']), desc: monTxt(r.Description), method: monTxt(r['Payment Method']),
+      amount: oNum(r.Amount), pay: monTxt(r['Payment Status']), notes: monTxt(r.Notes) }));
+    // Monthly: one row per month in the workbook's 12-month window, then its TOTAL row
+    const mrows = table('Monthly', 'Month', any('Month')), head = T.Monthly?.head || [];
+    const col = (re) => head.find((h) => re.test(h));
+    const mk = { rev: col(/^revenue/i), opex: col(/operating/i), net: col(/^net/i), purch: col(/purchase/i), gross: col(/^gross/i), orders: col(/^orders/i) };
+    const month = (r) => ({ label: typeof r.Month === 'number' ? new Date(monDate(r.Month) + 'T12:00:00').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) : monTxt(r.Month),
+      rev: oNum(r[mk.rev]), opex: oNum(r[mk.opex]), net: oNum(r[mk.net]), purch: oNum(r[mk.purch]), cells: head.map((h) => r[h]) });
+    const monthly = { head, rows: mrows.filter((r) => !/^total/i.test(monTxt(r.Month))).map(month), total: mrows.filter((r) => /^total/i.test(monTxt(r.Month))).map(month)[0] || null };
+    // links between tabs that do not resolve
+    production.forEach((p) => { if (p.pid && !prodById.has(p.pid)) warns.push(`Production ${p.id}: product ${p.pid} is not in Products.`); if (p.fid && factories.length && !facName.has(p.fid)) warns.push(`Production ${p.id}: factory ${p.fid} is not in Factories.`); });
+    materials.forEach((m) => { if (m.sid && suppliers.length && !supName.has(m.sid)) warns.push(`Materials ${m.id}: supplier ${m.sid} is not in Suppliers.`); });
+    return { warns, T, dash, monthly, products, lowAt, production, sales, warehouse, materials, purchases, expenses, suppliers, factories, supName, facName, prodById };
+  }
+
+  /* ---- display helpers ---- */
+  const oCur = () => S.settings.baseCurrency || 'EGP';
+  const eM = (v, d = 0) => (v == null ? '—' : `${v < 0 ? '−' : ''}${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })} ${oCur()}`);
+  const eK = (v) => (v == null ? '—' : money(v, oCur(), 1).replace(/^-/, '−'));
+  const n0 = (v) => (+v || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const pctOf = (f) => (f == null || !isFinite(f) ? '—' : `${Math.round(f * 1000) / 10}%`);
+  const prodLate = (p) => p.open && p.due && p.due < todayISO();
+  const oCls = (s) => /out of stock|overdue|cancel|return|late/i.test(s) ? 'bad' : /^(ok|in stock|paid|delivered|completed?|done|received)$/i.test(s) ? 'good'
+    : /low|pending|partial|waiting|unpaid|draft/i.test(s) ? 'warn' : /production|progress|shipped|ordered|sent|cutting|sewing/i.test(s) ? 'info' : '';
+  const oPill = (s) => (s ? `<span class="pill ${oCls(s)}">${esc(s)}</span>` : '');
+  const tel = (p) => (p ? `<a class="tel" href="tel:${esc(p.replace(/[^\d+]/g, ''))}">${esc(p)}</a>` : '');
+  const signCls = (v) => (v < 0 ? 'neg' : v > 0 ? 'pos' : '');
+  const range = (xs, d = 2) => { const v = xs.filter((x) => x > 0); if (!v.length) return '—'; const lo = Math.min(...v), hi = Math.max(...v); return lo === hi ? eM(lo, d) : `${n0(lo)}–${eM(hi, d)}`; };
+  function opsLink(b, tab, label = 'Open in Sheets') {
+    const url = opsState(b.id).data?.url, g = opsOf(b.id)?.T[tab]?.gid;
+    return url ? `<a class="btn" href="${esc(url + (g != null ? '#gid=' + g : ''))}" target="_blank" rel="noopener">${ic('link')} ${esc(label)}</a>` : '';
+  }
+  const opsHead = (b, title, tab, extra = '') => `<div class="section-head"><h3>${title}</h3><div class="tools">${extra}${opsLink(b, tab)}</div></div>`;
+  /** shown instead of a view while the sheet is being read or could not be read */
+  function opsGate(b) {
+    const P = opsState(b.id);
+    if (P.error && !P.data?.sheets) return `<div class="card connect"><div class="hero-icon">${ic('alert')}</div><h3>Could not read the operations sheet</h3><p class="muted">${esc(P.error)}</p><button class="btn" data-act="store-refresh">${ic('refresh')} Try again</button></div>`;
+    return `<div class="card connect"><div class="hero-icon">${ic('cloud')}</div><h3>Reading the operations sheet…</h3><p class="muted">Sales, products, production and stock come live from Google Sheets.</p></div>`;
+  }
+  function opsPill(b) {
+    const P = opsState(b.id), O = opsOf(b.id);
+    if (P.error) return `<span class="pill bad" title="${esc(P.error)}">${ic('alert')} Operations sheet not read${P.data ? ' · showing the last copy' : ''}</span>`;
+    if (P.loading && !P.data) return `<span class="pill info">${ic('refresh')} Reading operations…</span>`;
+    return O?.warns.length ? `<button class="pill warn pill-btn" data-act="ops-checks" title="Rows in the operations sheet to look at">${ic('alert')} ${plural(O.warns.length, 'operations check')}</button>` : '';
+  }
+  function opsChecks(biz) {
+    const w = opsOf(biz)?.warns || [], url = opsState(biz).data?.url;
+    $('#modal-root').innerHTML = `<div class="overlay" data-act="close-modal-bg"><div class="modal">
+      <div class="modal-head"><h3>Operations sheet checks <span class="muted small">· ${esc(BIZ(biz)?.name)}</span></h3><button type="button" class="icon-btn" data-act="close-modal" aria-label="Close">${ic('x')}</button></div>
+      <div class="modal-body"><ul class="check-list">${w.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>
+      <div class="modal-foot">${url ? `<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener">${ic('edit')} Open the sheet</a>` : ''}<button type="button" class="btn" data-act="close-modal">Close</button></div>
+    </div></div>`;
+  }
+  const isTracked = (biz, title) => S.actions.some((a) => a.biz === biz && !isDone(a) && a.title === title);
+
+  /** what needs attention, worst first: each can become an action in the business sheet with one click */
+  function opsAlerts(O) {
+    const out = [], t = todayISO(), d = O.dash;
+    Object.entries(groupBy(O.production.filter(prodLate), (p) => p.fid)).forEach(([fid, ps]) => {
+      const f = O.facName.get(fid) || fid || 'the factory', due = ps.map((p) => p.due).sort()[0], units = sumBy(ps, (p) => p.qty - p.done);
+      out.push({ sev: 'bad', title: `${plural(ps.length, 'production order')} overdue at ${f}`, sub: 'production',
+        detail: `${n0(units)} units not received yet · due ${fmtDate(due)}, ${daysBetween(due, t)} days ago · ${eM(sumBy(ps, (p) => p.cost))}`,
+        track: `Follow up ${f} on ${plural(ps.length, 'overdue production order')}` });
+    });
+    if (d.unknownIds > 0) out.push({ sev: 'bad', title: `${plural(d.unknownIds, 'sales row')} with an unknown product ID`, detail: 'Those sales are not counted against stock', sub: 'sales', track: 'Fix unknown product IDs in Sales' });
+    const outP = O.products.filter((p) => /out/i.test(p.status)), lowP = O.products.filter((p) => /low/i.test(p.status));
+    const onOrder = sumBy(O.production.filter((p) => p.open), (p) => p.qty - p.done);
+    if (outP.length) out.push({ sev: 'warn', title: `${outP.length} of ${plural(O.products.length, 'product')} out of stock`, sub: 'products', detail: onOrder ? `${n0(onOrder)} units on order in production` : 'Nothing on order in production' });
+    if (lowP.length) out.push({ sev: 'warn', title: `${plural(lowP.length, 'product')} low on stock`, sub: 'products', detail: lowP.slice(0, 4).map((p) => `${p.name} ${p.size}`).join(' · '), track: `Restock ${plural(lowP.length, 'low-stock product')}` });
+    const mat = O.materials.filter((m) => /out|low/i.test(m.status));
+    if (mat.length) out.push({ sev: 'warn', title: `${plural(mat.length, 'material')} low or out of stock`, sub: 'materials', detail: mat.slice(0, 3).map((m) => m.name.split(' - ')[0]).join(' · ') + (mat.length > 3 ? ` +${mat.length - 3} more` : ''), track: `Check reorder of ${plural(mat.length, 'low or out-of-stock material')}` });
+    const noPrice = O.products.filter((p) => !p.priced);
+    if (noPrice.length) out.push({ sev: 'warn', title: `${plural(noPrice.length, 'product')} without a selling price`, sub: 'products', detail: 'Margin, revenue and stock plans need a price per size', track: `Set selling prices for ${plural(noPrice.length, 'product')}` });
+    const gaps = O.products.length ? ['Fabric', 'Accessories', 'Packaging'].filter((k) => O.products.every((p) => !p.parts.find(([n]) => n === k)[1])) : [];
+    if (gaps.length) out.push({ sev: 'info', title: `Unit cost leaves out ${listText(gaps).toLowerCase()}`, sub: 'products', detail: `No product has a ${gaps.join(' / ').toLowerCase()} cost yet, so cost per piece and stock value are understated`, track: `Fill ${listText(gaps).toLowerCase()} cost per product` });
+    if (d.unpaidPurchases > 0) out.push({ sev: 'warn', title: `Unpaid purchases: ${eM(d.unpaidPurchases)}`, sub: 'money', detail: 'Supplier invoices not marked Paid', track: 'Pay or settle unpaid supplier purchases' });
+    if (d.unpaidExpenses > 0) out.push({ sev: 'warn', title: `Unpaid expenses: ${eM(d.unpaidExpenses)}`, sub: 'money', detail: 'Expenses not marked Paid', track: 'Settle unpaid expenses' });
+    if (d.cod > 0) out.push({ sev: 'info', title: `Cash on delivery still to collect: ${eM(d.cod)}`, sub: 'sales', detail: `${plural(d.pending || 0, 'order')} shipped, cash not received yet`, track: 'Collect pending cash-on-delivery from the courier' });
+    if (!O.sales.length) out.push({ sev: 'info', title: 'No sales recorded yet', sub: 'sales', detail: 'Orders entered in the Sales tab show up here, with revenue and profit' });
+    const rank = { bad: 0, warn: 1, info: 2 };
+    return out.sort((a, c) => rank[a.sev] - rank[c.sev]);
+  }
+  function alertRow(b, a) {
+    return `<div class="row ins"><span class="ins-ic ${a.sev}">${ic(a.sev === 'info' ? 'info' : 'alert')}</span>
+      <div class="grow"><div class="title wrap">${esc(a.title)}</div><div class="meta">${esc(a.detail)}</div></div>
+      <div class="ins-tools">${a.sub ? `<button class="btn sm ghost" data-act="sub" data-id="${a.sub}">View</button>` : ''}
+        ${a.track ? (isTracked(b.id, a.track) ? `<span class="pill good" title="An open action has this title">${ic('check')} Tracked</span>` : `<button class="btn sm" data-act="ops-track" data-title="${esc(a.track)}" data-notes="${esc(a.detail)}" title="Add it as an action">${ic('plus')} Track</button>`) : ''}</div></div>`;
+  }
+
+  /** production orders per factory: units received of units ordered */
+  function factoryLoad(O) {
+    return Object.entries(groupBy(O.production, (p) => p.fid)).map(([fid, ps]) => {
+      const open = ps.filter((p) => p.open);
+      return { fid, name: O.facName.get(fid) || fid || 'No factory', f: O.factories.find((x) => x.id === fid), orders: ps.length, open: open.length, late: ps.filter(prodLate).length,
+        qty: sumBy(ps, (p) => p.qty), done: sumBy(ps, (p) => Math.min(p.done, p.qty)), value: sumBy(open, (p) => p.cost), due: open.map((p) => p.due).filter(Boolean).sort()[0] || '' };
+    }).sort((a, c) => c.qty - a.qty);
+  }
+  function fbarRow(frac, color, tt) { return `<div class="fbar" ${tt ? `data-tt="${esc(tt)}"` : ''}><i style="width:${clamp(frac, 0, 1) * 100}%;background:${color}"></i></div>`; }
+
+  /** Monthly: revenue next to money out (operating expenses + material purchases), one pair of bars per month */
+  function opsMonthChart(O, kind = 'full') {
+    const rows = O.monthly.rows;
+    if (!rows.length) return '<div class="muted small">No Monthly tab in the operations sheet.</div>';
+    const W = chartW(kind), H = kind === 'half' ? 150 : 190, L = 44, R = 8, T = 10, B = 22, n = rows.length;
+    const max = niceMax(Math.max(1, ...rows.map((r) => Math.max(r.rev, r.opex + r.purch))) * 1.05);
+    const bw = (W - L - R) / n, y = (v) => T + (H - T - B) * (1 - v / max), hh = (v) => (H - T - B) * Math.max(0, v) / max;
+    const k = (v) => (v >= 1000 ? `${+(v / 1000).toFixed(1)}K` : String(Math.round(v)));
+    const C = { rev: 'var(--good)', opex: 'var(--biz)', purch: 'var(--s4)' };
+    return `<div class="legend mb"><span><i style="background:${C.rev}"></i>Revenue</span><span><i style="background:${C.opex}"></i>Operating expenses</span><span><i style="background:${C.purch}"></i>Material purchases</span></div>
+      <div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Revenue and money out per month">
+      ${[0, max / 2, max].map((v) => `<line class="gridline" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-text" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${k(v)}</text>`).join('')}
+      ${rows.map((r, i) => {
+        const x0 = L + i * bw, w = Math.max(3, bw * 0.3), xr = x0 + bw * 0.17, xo = xr + w + Math.max(1, bw * 0.04);
+        const ho = hh(r.opex), hp = hh(r.purch);
+        return `${r.rev > 0 ? `<path d="${barPath(xr, y(r.rev), w, hh(r.rev), 3)}" fill="${C.rev}"/>` : ''}
+          ${ho ? (hp ? `<rect x="${xo}" y="${y(r.opex)}" width="${w}" height="${ho}" fill="${C.opex}"/>` : `<path d="${barPath(xo, y(r.opex), w, ho, 3)}" fill="${C.opex}"/>`) : ''}
+          ${hp ? `<path d="${barPath(xo, y(r.opex + r.purch), w, hp, 3)}" fill="${C.purch}"/>` : ''}
+          ${n <= 12 || i % 2 === 0 ? `<text class="axis-text" x="${x0 + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(r.label.split(' ')[0])}</text>` : ''}
+          <rect x="${x0}" y="${T}" width="${bw}" height="${H - T - B}" fill="transparent" data-tt="${esc(ttRows(r.label, [['Revenue', eM(r.rev)], ['Operating expenses', eM(r.opex)], ['Material purchases', eM(r.purch)], ['Net profit', eM(r.net)]]))}"/>`;
+      }).join('')}</svg></div>`;
+  }
+
+  /* ---- Overview ---- */
+  function opsOverview(b, m) {
+    const O = opsOf(b.id);
+    if (!O) return opsGate(b) + `<div class="mt">${overviewView(b, m)}</div>`;
+    const d = O.dash, alerts = opsAlerts(O), fl = factoryLoad(O), next = nextActions(b.id);
+    const open = O.production.filter((p) => p.open), late = O.production.filter(prodLate);
+    const stockValue = (d.matValue || 0) + (d.finished || 0);
+    return `
+      <div class="grid kpis">
+        ${kpi('Revenue (delivered)', eK(d.revenue), d.orders ? `${plural(d.orders, 'order')} · ${plural(d.units || 0, 'unit')}` : 'no delivered orders yet')}
+        ${kpi('Net profit', eK(d.net), d.margin != null && d.revenue ? `net margin ${pctOf(d.margin)}` : 'all time', signCls(d.net))}
+        ${kpi('Money out', eK(d.out), `purchases ${eK(d.purchases)} · expenses ${eK(d.expenses)}`)}
+        ${kpi('Stock value', eK(stockValue), `materials ${eK(d.matValue)} · products ${eK(d.finished)}`)}
+        ${kpi('Open production', open.length, open.length ? `${n0(sumBy(open, (p) => p.qty - p.done))} units · ${late.length} overdue` : 'nothing in production', late.length ? 'alert' : '')}
+        ${kpi('Tracker', m.progress + '%', `${m.done} of ${plural(m.total, 'action')} done · ${m.overdue} overdue`, m.overdue ? 'warnv' : '')}
+      </div>
+      <div class="grid two-col mt">
+        <div class="stack">
+          <div class="card">
+            <div class="card-head"><h3>Needs attention</h3><span class="sub">from the operations sheet · Track adds it as an action</span></div>
+            <div class="list">${alerts.length ? alerts.map((a) => alertRow(b, a)).join('') : '<div class="muted small">Nothing needs attention: production, stock and payments are on track.</div>'}</div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Next best actions</h3><span class="sub">unblocked · by urgency & priority</span></div>
+            <div class="list">${next.length ? next.map((a) => actionRow(a)).join('') : '<div class="empty"><strong>Nothing actionable</strong>Add an action, or Track an item above.</div>'}</div>
+            <form class="quick mt" data-form="quick-action"><input class="input" name="title" placeholder="Quick add a next step and press Enter…" autocomplete="off"><button class="btn primary">${ic('plus')}</button></form>
+          </div>
+          ${timeCard(b)}
+        </div>
+        <div class="stack">
+          <div class="card">
+            <div class="card-head"><h3>Production by factory</h3><button class="btn sm ghost" data-act="sub" data-id="production">All orders</button></div>
+            ${fl.length ? `<div class="list">${fl.map((x) => `<div class="row fac-row"><div class="grow">
+              <div class="flex"><b>${esc(x.name)}</b>${x.late ? `<span class="pill bad">${x.late} overdue</span>` : x.open ? '<span class="pill info">in production</span>' : '<span class="pill good">received</span>'}<span class="spacer"></span><span class="small num muted">${n0(x.done)} / ${n0(x.qty)} units</span></div>
+              ${fbarRow(x.qty ? x.done / x.qty : 0, x.late ? 'var(--bad)' : 'var(--biz)', ttRows(x.name, [['Orders', String(x.orders)], ['Open', String(x.open)], ['Units received', `${n0(x.done)} of ${n0(x.qty)}`], ['Open value', eM(x.value)]]))}
+              <div class="meta"><span>${plural(x.orders, 'order')}</span>${x.due ? `<span>due ${dueText(x.due)}</span>` : ''}${x.value ? `<span>${eK(x.value)} open</span>` : ''}</div></div></div>`).join('')}</div>` : '<div class="muted small">No production orders yet.</div>'}
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Revenue and money out</h3><button class="btn sm ghost" data-act="sub" data-id="money">Money</button></div>
+            ${opsMonthChart(O, 'half')}
+          </div>
+          ${roadmapCard(b)}
+          ${waitingCard(b)}
+        </div>
+      </div>`;
+  }
+
+  /* ---- Sales ---- */
+  function opsSales(b) {
+    const O = opsOf(b.id); if (!O) return opsGate(b);
+    const d = O.dash, sc = 'osl', f = wfOf(sc);
+    const head = opsHead(b, 'Sales', 'Sales') + `<div class="grid kpis">
+      ${kpi('Revenue (delivered)', eK(d.revenue), 'orders marked Delivered')}
+      ${kpi('Orders delivered', n0(d.orders), `${plural(d.units || 0, 'unit')} sold`)}
+      ${kpi('Average order', eK(d.aov), 'per delivered order')}
+      ${kpi('Gross profit', eK(d.gross), `after product cost ${eK(d.cogs)} and fees ${eK(d.fees)}`, signCls(d.gross))}
+      ${kpi('Cash on delivery', eK(d.cod), `${plural(d.pending || 0, 'order')} pending delivery`, d.cod ? 'warnv' : '')}
+      ${kpi('Return rate', pctOf(d.returns), 'of units')}
+    </div>`;
+    if (!O.sales.length) return head + `<div class="empty mt"><strong>No orders yet</strong>${esc(O.T.Sales?.note || 'Orders entered in the Sales tab of the operations sheet show up here.')}</div>`;
+    const orders = Object.values(groupBy(O.sales, (s) => s.order || `${s.date}·${s.pid}`)).map((ls) => ({
+      order: ls[0].order, date: ls.map((x) => x.date).sort()[0], lines: ls, qty: sumBy(ls, (x) => x.qty), value: sumBy(ls, (x) => x.value), profit: sumBy(ls, (x) => x.profit),
+      status: uniqOf(ls.map((x) => x.status)).join(' / '), method: uniqOf(ls.map((x) => x.method)).join(' / ') }));
+    const shown = orders.filter((o) => (!f.status || o.lines.some((x) => x.status === f.status)) && (!f.method || o.lines.some((x) => x.method === f.method)) && (!f.product || o.lines.some((x) => x.name === f.product))
+      && wq(sc, o.order, o.lines.map((x) => [x.name, x.size, x.pid, x.notes]))).sort((a, c) => c.date.localeCompare(a.date));
+    const top = Object.entries(groupBy(O.sales.filter((x) => /deliver/i.test(x.status)), (x) => x.name)).map(([n, ls]) => [n, sumBy(ls, (x) => x.qty), sumBy(ls, (x) => x.value)]).sort((a, c) => c[1] - a[1]).slice(0, 8);
+    const tmax = Math.max(1, ...top.map((x) => x[1]));
+    return head + `<div class="fin-grid mt">
+      <div class="card span-8">
+        ${filterBar(sc, [['status', 'Any status', uniqOf(O.sales.map((x) => x.status))], ['method', 'Any payment', uniqOf(O.sales.map((x) => x.method))], ['product', 'Any product', uniqOf(O.sales.map((x) => x.name))]], shown.length, orders.length, 'Search orders, products…')}
+        ${shown.length ? `<div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Date</th><th>Order</th><th>Items</th><th class="r">Units</th><th class="r">Value</th><th class="r">Profit</th><th>Payment</th><th>Status</th></tr></thead><tbody>
+          ${shown.map((o) => `<tr><td class="num nowrap">${fmtDate(o.date)}</td><td><b>${esc(o.order || '—')}</b></td>
+            <td>${o.lines.map((x) => `<div>${esc(x.name)}${x.size ? ` <span class="muted">${esc(x.size)}</span>` : ''} × ${n0(x.qty)}</div>`).join('')}</td>
+            <td class="r num">${n0(o.qty)}</td><td class="r num">${eM(o.value)}</td><td class="r num ${signCls(o.profit)}">${eM(o.profit)}</td><td class="small">${esc(o.method)}</td><td>${o.status.split(' / ').map(oPill).join(' ')}</td></tr>`).join('')}
+        </tbody></table></div>` : noMatch(sc)}
+      </div>
+      <div class="card span-4"><div class="card-head"><h3>Top products</h3><span class="sub">delivered units</span></div>
+        ${top.length ? `<div class="hbars">${top.map(([n, u, v]) => `<div class="hbar"><div class="hbar-l"><span class="title">${esc(n)}</span><small class="muted">${eK(v)}</small></div><div class="hbar-t"><i style="width:${100 * u / tmax}%;background:var(--biz)"></i></div><div class="hbar-v num">${n0(u)}</div></div>`).join('')}</div>` : '<div class="muted small">No delivered orders yet.</div>'}
+      </div></div>`;
+  }
+
+  /* ---- Products: one card per style, its sizes as chips with stock ---- */
+  function opsProducts(b) {
+    const O = opsOf(b.id); if (!O) return opsGate(b);
+    const sc = 'opr', f = wfOf(sc), all = O.products, d = O.dash;
+    const st = (p) => (/out/i.test(p.status) ? 'out' : /low/i.test(p.status) ? 'low' : 'ok');
+    const list = all.filter((p) => (!f.cat || p.cat === f.cat) && (!f.st || st(p) === f.st) && (!f.price || (f.price === 'set') === p.priced) && wq(sc, p.id, p.name, p.cat, p.size, p.color, p.status));
+    const styles = Object.values(groupBy(list, (p) => p.name + '|' + p.cat));
+    const openBy = groupBy(O.production.filter((p) => p.open), (p) => p.pid);
+    const onOrder = (ps) => sumBy(ps, (p) => sumBy(openBy[p.id] || [], (x) => x.qty - x.done));
+    const priced = all.filter((p) => p.priced).length, outN = all.filter((p) => st(p) === 'out').length, lowN = all.filter((p) => st(p) === 'low').length;
+    const stTxt = { out: 'Out of stock', low: 'Low', ok: 'In stock' };
+    return opsHead(b, 'Products', 'Products') + `<div class="grid kpis">
+        ${kpi('Styles', uniqOf(all.map((p) => p.name)).length, `${plural(all.length, 'size')} (SKUs)`)}
+        ${kpi('Units in stock', n0(d.inStock ?? sumBy(all, (p) => p.stock)), `${eK(d.finished ?? sumBy(all, (p) => p.value))} at cost`)}
+        ${kpi('Out of stock', outN, `${lowN} low${O.lowAt != null ? ` · alert at ${n0(O.lowAt)} units` : ''}`, outN ? 'warnv' : '')}
+        ${kpi('On order', n0(onOrder(all)), 'units in open production')}
+        ${kpi('Priced', `${priced}<small> / ${all.length}</small>`, priced < all.length ? `${all.length - priced} without a selling price` : 'every size has a price', priced < all.length ? 'warnv' : '')}
+        ${kpi('Unit cost', range(all.map((p) => p.cost), 0), 'full cost per piece')}
+      </div>
+      ${all.length ? filterBar(sc, [['cat', 'Any category', uniqOf(all.map((p) => p.cat))], ['st', 'Any stock', Object.entries(stTxt).filter(([k]) => all.some((p) => st(p) === k))], ['price', 'Price set or not', [['set', 'Price set'], ['none', 'No price yet']]]], list.length, all.length, 'Search products, sizes, IDs…') : ''}
+      ${styles.length ? `<div class="cgrid style-grid">${styles.map((ps) => {
+        const p0 = ps[0], pr = ps.filter((p) => p.priced), oo = onOrder(ps);
+        const margin = pr.length ? sumBy(pr, (p) => (p.price - p.cost) / p.price) / pr.length : null;
+        const parts = ['Fabric', 'Factory', 'Accessories', 'Packaging', 'Inbound shipping'].map((k) => [k, Math.max(...ps.map((p) => p.parts.find(([n]) => n === k)[1]))]).filter(([, v]) => v > 0);
+        return `<div class="card style-card">
+          <div class="flex"><span class="mtitle">${esc(p0.name)}</span><span class="spacer"></span>${p0.cat ? `<span class="pill">${esc(p0.cat)}</span>` : ''}</div>
+          <div class="sizes">${ps.map((p) => `<span class="sz ${st(p)}" data-tt="${esc(ttRows(`${p.name} · ${p.size || p.id}`, [['ID', p.id], ['In stock', n0(p.stock)], ['Status', p.status || '—'], ['Unit cost', eM(p.cost, 2)], ['Selling price', p.priced ? eM(p.price, 2) : 'not set'], ['On order', n0(sumBy(openBy[p.id] || [], (x) => x.qty - x.done))]]))}"><b>${esc(p.size || p.id)}</b><em class="num">${n0(p.stock)}</em></span>`).join('')}</div>
+          <div class="krow two"><span>Unit cost</span><b class="num">${range(ps.map((p) => p.cost))}</b></div>
+          <div class="krow two"><span>Selling price</span><b class="num ${pr.length ? '' : 'muted'}">${pr.length ? range(pr.map((p) => p.price)) : 'not set'}</b></div>
+          <div class="krow two"><span>Margin per piece</span><b class="num">${margin == null ? '—' : pctOf(margin)}</b></div>
+          <div class="krow two"><span>On order</span><b class="num">${oo ? `${n0(oo)} units` : '—'}</b></div>
+          ${parts.length ? `<div class="small muted">Cost: ${parts.map(([k, v]) => `${esc(k)} ${n0(v)}`).join(' + ')}</div>` : ''}
+        </div>`;
+      }).join('')}</div>` : all.length ? noMatch(sc) : `<div class="empty"><strong>No products yet</strong>${esc(O.T.Products?.note || '')}</div>`}`;
+  }
+
+  /* ---- Production: orders grouped by factory ---- */
+  function opsProduction(b) {
+    const O = opsOf(b.id); if (!O) return opsGate(b);
+    const sc = 'opd', f = wfOf(sc), all = O.production, d = O.dash;
+    const open = all.filter((p) => p.open), late = all.filter(prodLate), qty = sumBy(all, (p) => p.qty), done = sumBy(all, (p) => Math.min(p.done, p.qty));
+    const nextDue = open.map((p) => p.due).filter(Boolean).sort()[0];
+    const list = all.filter((p) => (!f.fac || p.fid === f.fac) && (!f.status || p.status === f.status) && (!f.late || prodLate(p)) && wq(sc, p.id, p.pid, p.name, p.size, O.facName.get(p.fid)));
+    const groups = Object.entries(groupBy(list, (p) => p.fid));
+    return opsHead(b, 'Production', 'Production') + `<div class="grid kpis">
+        ${kpi('Open orders', open.length, `${n0(sumBy(open, (p) => p.qty - p.done))} units still to receive`)}
+        ${kpi('Units received', `${n0(done)}<small> / ${n0(qty)}</small>`, qty ? `${pctOf(done / qty)} of units ordered` : 'nothing ordered')}
+        ${kpi('Open value', eK(d.openValue ?? sumBy(open, (p) => p.cost)), 'cost of open orders')}
+        ${kpi('Overdue', late.length, late.length ? `oldest due ${fmtDate(late.map((p) => p.due).sort()[0])}` : 'none', late.length ? 'alert' : '')}
+        ${kpi('Next due', nextDue ? fmtDate(nextDue) : '—', nextDue ? (nextDue < todayISO() ? `${daysBetween(nextDue, todayISO())} days ago` : `in ${daysBetween(todayISO(), nextDue)} days`) : 'no open orders', nextDue && nextDue < todayISO() ? 'alert' : '')}
+        ${kpi('Factories', uniqOf(open.map((p) => p.fid)).length, `with open orders · ${O.factories.length} listed`)}
+      </div>
+      ${all.length ? filterBar(sc, [['fac', 'Any factory', uniqOf(all.map((p) => p.fid)).map((id) => [id, O.facName.get(id) || id])], ['status', 'Any status', uniqOf(all.map((p) => p.status))], ['late', 'On time or late', [['1', 'Overdue only']]]], list.length, all.length, 'Search orders, products…') : ''}
+      ${groups.length ? groups.map(([fid, ps]) => {
+        const fc = O.factories.find((x) => x.id === fid), q = sumBy(ps, (p) => p.qty), dn = sumBy(ps, (p) => Math.min(p.done, p.qty)), lt = ps.filter(prodLate).length;
+        return `<div class="card mt"><div class="card-head"><div><h3>${esc(fc?.name || fid || 'No factory')}</h3>
+            <div class="small muted">${esc([fc?.loc, fc?.contact].filter(Boolean).join(' · '))}${fc?.phone ? ' · ' + tel(fc.phone) : ''}</div></div>
+            <div class="flex">${lt ? `<span class="pill bad">${lt} overdue</span>` : ''}<span class="small num muted">${n0(dn)} / ${n0(q)} units received</span></div></div>
+          ${fbarRow(q ? dn / q : 0, lt ? 'var(--bad)' : 'var(--biz)')}
+          <div class="table-wrap mt"><table class="tbl ftbl"><thead><tr><th>Order</th><th>Product</th><th>Ordered</th><th>Due</th><th class="r">Qty</th><th class="w-bar">Received</th><th>Status</th><th class="r">Cost</th></tr></thead><tbody>
+          ${ps.sort((a, c) => (a.due || '9').localeCompare(c.due || '9') || a.id.localeCompare(c.id)).map((p) => `<tr class="${prodLate(p) ? 'flag' : ''}"><td class="num"><b>${esc(p.id)}</b></td><td>${esc(p.name)}${p.size ? ` <span class="muted">${esc(p.size)}</span>` : ''}</td>
+            <td class="num nowrap">${fmtDate(p.date)}</td><td class="num nowrap">${p.open ? dueText(p.due) : fmtDate(p.due)}</td><td class="r num">${n0(p.qty)}</td>
+            <td class="w-bar">${fbarRow(p.qty ? p.done / p.qty : 0, 'var(--good)', `${n0(p.done)} of ${n0(p.qty)} received`)}</td><td>${oPill(prodLate(p) ? 'Overdue' : p.status)}</td><td class="r num">${eM(p.cost)}</td></tr>`).join('')}
+          </tbody><tfoot><tr><td colspan="4"><b>${plural(ps.length, 'order')}</b></td><td class="r num"><b>${n0(q)}</b></td><td></td><td></td><td class="r num"><b>${eM(sumBy(ps, (p) => p.cost))}</b></td></tr></tfoot></table></div></div>`;
+      }).join('') : all.length ? noMatch(sc) : `<div class="empty"><strong>No production orders yet</strong>${esc(O.T.Production?.note || '')}</div>`}`;
+  }
+
+  /* ---- Materials: stock by type, and manual warehouse movements ---- */
+  function opsMaterials(b) {
+    const O = opsOf(b.id); if (!O) return opsGate(b);
+    const sc = 'omt', f = wfOf(sc), all = O.materials, d = O.dash;
+    const lowOut = all.filter((m) => /out|low/i.test(m.status));
+    const list = all.filter((m) => (!f.type || m.type === f.type) && (!f.status || m.status === f.status) && (!f.sup || m.sid === f.sup) && wq(sc, m.id, m.name, m.type, O.supName.get(m.sid)));
+    const groups = Object.entries(groupBy(list, (m) => m.type)).sort((a, c) => sumBy(c[1], (m) => m.value) - sumBy(a[1], (m) => m.value));
+    return opsHead(b, 'Materials', 'Materials', opsLink(b, 'Warehouse', 'Warehouse tab')) + `<div class="grid kpis">
+        ${kpi('Materials', all.length, `${plural(uniqOf(all.map((m) => m.type)).length, 'type')} · ${plural(uniqOf(all.map((m) => m.sid)).length, 'supplier')}`)}
+        ${kpi('Stock value', eK(d.matValue ?? sumBy(all, (m) => m.value)), 'at unit cost')}
+        ${kpi('Low or out', d.lowMaterials ?? lowOut.length, lowOut.length ? esc(lowOut.slice(0, 2).map((m) => m.name.split(' - ')[0]).join(', ')) : 'all in stock', lowOut.length ? 'warnv' : '')}
+        ${kpi('Bought', eK(d.purchases ?? sumBy(O.purchases, (p) => p.total)), plural(O.purchases.length, 'purchase line'))}
+        ${kpi('Unpaid purchases', eK(d.unpaidPurchases ?? 0), 'supplier invoices not paid', d.unpaidPurchases ? 'warnv' : '')}
+        ${kpi('Warehouse moves', O.warehouse.length, 'manual stock changes')}
+      </div>
+      ${all.length ? filterBar(sc, [['type', 'Any type', uniqOf(all.map((m) => m.type))], ['status', 'Any status', uniqOf(all.map((m) => m.status))], ['sup', 'Any supplier', uniqOf(all.map((m) => m.sid)).map((id) => [id, O.supName.get(id) || id])]], list.length, all.length, 'Search materials…') : ''}
+      ${groups.length ? `<div class="card"><div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Material</th><th>Supplier</th><th class="r">Unit cost</th><th class="r">In stock</th><th class="r">Reorder at</th><th>Status</th><th class="r">Value</th></tr></thead>
+        ${groups.map(([type, ms]) => `<tbody><tr class="grp-row"><td colspan="6"><b>${esc(type)}</b> <span class="muted small">${ms.length}</span></td><td class="r num"><b>${eM(sumBy(ms, (m) => m.value))}</b></td></tr>
+          ${ms.map((m) => `<tr class="${/out|low/i.test(m.status) ? 'flag' : ''}"><td>${esc(m.name)}<div class="small muted">${esc(m.id)}${m.date ? ' · since ' + fmtDate(m.date) : ''}</div></td><td>${esc(O.supName.get(m.sid) || m.sid)}</td>
+            <td class="r num">${eM(m.unitCost, 2)}</td><td class="r num nowrap">${n0(m.qty)} <span class="muted small">${esc(m.unit)}</span></td><td class="r num">${m.reorder == null ? '<span class="muted">—</span>' : n0(m.reorder)}</td>
+            <td>${oPill(m.status)}</td><td class="r num">${eM(m.value)}</td></tr>`).join('')}</tbody>`).join('')}
+        </table></div></div>` : all.length ? noMatch(sc) : `<div class="empty"><strong>No materials yet</strong>${esc(O.T.Materials?.note || '')}</div>`}
+      <div class="card mt"><div class="card-head"><h3>Warehouse movements</h3><span class="sub">fabric sent to a factory, damage, samples, count corrections</span></div>
+        ${O.warehouse.length ? `<div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Date</th><th>Movement</th><th>Item</th><th>Type</th><th class="r">In</th><th class="r">Out</th><th class="r">Value change</th><th>Reason</th></tr></thead><tbody>
+          ${O.warehouse.slice().sort((a, c) => (c.date || '').localeCompare(a.date || '')).map((w) => `<tr><td class="num nowrap">${fmtDate(w.date)}</td><td class="num">${esc(w.id)}</td><td>${esc(w.name || w.item)}</td><td>${esc(w.type)}</td>
+            <td class="r num">${w.qin ? n0(w.qin) : ''}</td><td class="r num">${w.qout ? n0(w.qout) : ''}</td><td class="r num ${signCls(w.change)}">${w.change ? eM(w.change) : ''}</td><td class="small">${esc(w.reason)}</td></tr>`).join('')}
+        </tbody></table></div>` : `<div class="muted small">${esc(O.T.Warehouse?.note || 'No manual stock changes yet.')}</div>`}</div>`;
+  }
+
+  /* ---- Money: monthly summary, expenses and purchases ---- */
+  function opsMoney(b) {
+    const O = opsOf(b.id); if (!O) return opsGate(b);
+    const d = O.dash, seg = ['monthly', 'expenses', 'purchases'].includes(UI.opsSeg) ? UI.opsSeg : 'monthly';
+    const hbars = (rows, total) => `<div class="hbars">${rows.map(([n, v, c]) => `<div class="hbar"><div class="hbar-l"><span class="title">${esc(n)}</span><small class="muted">${esc(c)}</small></div><div class="hbar-t"><i style="width:${total ? 100 * v / total : 0}%;background:var(--biz)"></i></div><div class="hbar-v num">${eM(v)}</div></div>`).join('')}</div>`;
+    let body = '';
+    if (seg === 'monthly') {
+      const M = O.monthly, fmt = (v, h) => (typeof v === 'number' ? (/orders|units/i.test(h) ? n0(v) : eM(v)) : esc(monTxt(v)));
+      body = `<div class="card"><div class="card-head"><h3>Revenue and money out per month</h3>${opsLink(b, 'Monthly', 'Monthly tab')}</div>${opsMonthChart(O)}</div>
+        ${M.rows.length ? `<div class="card mt"><div class="table-wrap"><table class="tbl ftbl"><thead><tr>${M.head.filter(Boolean).map((h, i) => `<th class="${i ? 'r' : ''}">${esc(h)}</th>`).join('')}</tr></thead><tbody>
+          ${M.rows.map((r) => `<tr class="${r.rev || r.opex || r.purch ? '' : 'future'}"><td class="nowrap">${esc(r.label)}</td>${r.cells.slice(1, M.head.filter(Boolean).length).map((v, j) => `<td class="r num ${/net|profit/i.test(M.head[j + 1]) ? signCls(v) : ''}">${v === 0 || v === '' ? '<span class="muted">—</span>' : fmt(v, M.head[j + 1])}</td>`).join('')}</tr>`).join('')}
+        </tbody>${M.total ? `<tfoot><tr><td><b>${esc(M.total.label)}</b></td>${M.total.cells.slice(1, M.head.filter(Boolean).length).map((v, j) => `<td class="r num ${/net|profit/i.test(M.head[j + 1]) ? signCls(v) : ''}"><b>${v === 0 || v === '' ? '—' : fmt(v, M.head[j + 1])}</b></td>`).join('')}</tr></tfoot>` : ''}</table></div></div>` : ''}`;
+    } else if (seg === 'expenses') {
+      const sc = 'oex', f = wfOf(sc), all = O.expenses, total = sumBy(all, (e) => e.amount);
+      const byCat = Object.entries(groupBy(all, (e) => e.cat)).map(([k, es]) => [k, sumBy(es, (e) => e.amount), plural(es.length, 'expense')]).sort((a, c) => c[1] - a[1]);
+      const bySub = Object.entries(groupBy(all, (e) => `${e.sub || '—'} · ${e.cat}`)).map(([k, es]) => [k, sumBy(es, (e) => e.amount), plural(es.length, 'expense')]).sort((a, c) => c[1] - a[1]);
+      const list = all.filter((e) => (!f.cat || e.cat === f.cat) && (!f.sub || e.sub === f.sub) && (!f.method || e.method === f.method) && (!f.pay || e.pay === f.pay) && wq(sc, e.id, e.cat, e.sub, e.desc, e.notes)).sort((a, c) => (c.date || '').localeCompare(a.date || ''));
+      body = `<div class="fin-grid"><div class="card span-6"><div class="card-head"><h3>By category</h3><span class="sub">${eM(total)} in ${plural(all.length, 'expense')}</span></div>${hbars(byCat, byCat[0]?.[1])}</div>
+        <div class="card span-6"><div class="card-head"><h3>By sub-category</h3>${opsLink(b, 'Expenses', 'Expenses tab')}</div><div class="scroll-y tall">${hbars(bySub, bySub[0]?.[1])}</div></div></div>
+        <div class="card mt">${all.length ? filterBar(sc, [['cat', 'Any category', uniqOf(all.map((e) => e.cat))], ['sub', 'Any sub-category', uniqOf(all.map((e) => e.sub))], ['method', 'Any method', uniqOf(all.map((e) => e.method))], ['pay', 'Any payment status', uniqOf(all.map((e) => e.pay))]], list.length, all.length, 'Search expenses…') : ''}
+          ${list.length ? `<div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Date</th><th>Expense</th><th>Category</th><th>Description</th><th>Method</th><th>Status</th><th class="r">Amount</th></tr></thead><tbody>
+            ${list.map((e) => `<tr><td class="num nowrap">${fmtDate(e.date)}</td><td class="num">${esc(e.id)}</td><td>${esc(e.cat)}${e.sub ? `<div class="small muted">${esc(e.sub)}</div>` : ''}</td><td>${esc(e.desc)}${e.notes ? `<div class="small muted">${esc(e.notes)}</div>` : ''}</td><td class="small">${esc(e.method)}</td><td>${oPill(e.pay)}</td><td class="r num">${eM(e.amount, 2)}</td></tr>`).join('')}
+          </tbody><tfoot><tr><td colspan="6"><b>Total shown</b></td><td class="r num"><b>${eM(sumBy(list, (e) => e.amount), 2)}</b></td></tr></tfoot></table></div>` : all.length ? noMatch(sc) : `<div class="muted small">${esc(O.T.Expenses?.note || 'No expenses yet.')}</div>`}</div>`;
+    } else {
+      const sc = 'opu', f = wfOf(sc), all = O.purchases, total = sumBy(all, (p) => p.total);
+      const bySup = Object.entries(groupBy(all, (p) => p.sid)).map(([k, ps]) => [O.supName.get(k) || k || '—', sumBy(ps, (p) => p.total), plural(ps.length, 'line')]).sort((a, c) => c[1] - a[1]);
+      const byType = Object.entries(groupBy(all, (p) => O.materials.find((m) => m.id === p.mid)?.type || 'Other')).map(([k, ps]) => [k, sumBy(ps, (p) => p.total), plural(ps.length, 'line')]).sort((a, c) => c[1] - a[1]);
+      const list = all.filter((p) => (!f.sup || p.sid === f.sup) && (!f.pay || p.pay === f.pay) && wq(sc, p.id, p.name, p.notes, O.supName.get(p.sid))).sort((a, c) => (c.date || '').localeCompare(a.date || ''));
+      body = `<div class="fin-grid"><div class="card span-6"><div class="card-head"><h3>By supplier</h3><span class="sub">${eM(total)} in ${plural(all.length, 'line')}</span></div><div class="scroll-y tall">${hbars(bySup, bySup[0]?.[1])}</div></div>
+        <div class="card span-6"><div class="card-head"><h3>By material type</h3>${opsLink(b, 'Purchases', 'Purchases tab')}</div>${hbars(byType, byType[0]?.[1])}</div></div>
+        <div class="card mt">${all.length ? filterBar(sc, [['sup', 'Any supplier', uniqOf(all.map((p) => p.sid)).map((id) => [id, O.supName.get(id) || id])], ['pay', 'Any payment status', uniqOf(all.map((p) => p.pay))]], list.length, all.length, 'Search purchases…') : ''}
+          ${list.length ? `<div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Date</th><th>Purchase</th><th>Supplier</th><th>Material</th><th class="r">Qty</th><th class="r">Unit price</th><th>Status</th><th class="r">Total</th></tr></thead><tbody>
+            ${list.map((p) => `<tr><td class="num nowrap">${fmtDate(p.date)}</td><td class="num">${esc(p.id)}</td><td>${esc(O.supName.get(p.sid) || p.sid)}</td><td>${esc(p.name || p.mid)}${p.notes ? `<div class="small muted">${esc(p.notes)}</div>` : ''}</td><td class="r num">${n0(p.qty)}</td><td class="r num">${eM(p.price, 2)}</td><td>${oPill(p.pay)}</td><td class="r num">${eM(p.total, 2)}</td></tr>`).join('')}
+          </tbody><tfoot><tr><td colspan="7"><b>Total shown</b></td><td class="r num"><b>${eM(sumBy(list, (p) => p.total), 2)}</b></td></tr></tfoot></table></div>` : all.length ? noMatch(sc) : `<div class="muted small">${esc(O.T.Purchases?.note || 'No purchases yet.')}</div>`}</div>`;
+    }
+    return opsHead(b, 'Money', 'Dashboard', '') + `<div class="grid kpis">
+        ${kpi('Money out', eK(d.out), 'purchases + expenses paid')}
+        ${kpi('Material purchases', eK(d.purchases), 'fabric, accessories, packaging')}
+        ${kpi('Expenses paid', eK(d.expenses), 'including production costs')}
+        ${kpi('Operating expenses', eK(d.opex), 'not product cost')}
+        ${kpi('Gross profit', eK(d.gross), `revenue ${eK(d.revenue)}`, signCls(d.gross))}
+        ${kpi('Net profit', eK(d.net), d.revenue ? `net margin ${pctOf(d.margin)}` : 'no revenue yet', signCls(d.net))}
+      </div>
+      <div class="plan-bar"><nav class="seg">${[['monthly', 'Monthly'], ['expenses', `Expenses · ${O.expenses.length}`], ['purchases', `Purchases · ${O.purchases.length}`]].map(([k, l]) => `<button class="${seg === k ? 'on' : ''}" data-act="ops-seg" data-id="${k}">${l}</button>`).join('')}</nav></div>${body}`;
+  }
+
+  /* ---- Partners: factories and suppliers, with what was ordered from each ---- */
+  function opsPartners(b) {
+    const O = opsOf(b.id); if (!O) return opsGate(b);
+    const sc = 'osp', f = wfOf(sc), fl = new Map(factoryLoad(O).map((x) => [x.fid, x]));
+    const bought = groupBy(O.purchases, (p) => p.sid), mats = groupBy(O.materials, (m) => m.sid);
+    const sups = O.suppliers.filter((s) => (!f.type || s.type === f.type) && (!f.loc || s.loc === f.loc) && (!f.used || (f.used === 'yes') === !!bought[s.id]) && wq(sc, s.id, s.name, s.type, s.note, s.loc, s.phone));
+    return opsHead(b, 'Factories', 'Factories') + `
+      ${O.factories.length ? `<div class="cgrid">${O.factories.map((x) => { const L = fl.get(x.id); return `<div class="card mcard fac-card">
+        <div class="flex"><span class="avatar" style="width:34px;height:34px">${initials(x.name)}</span><div class="grow"><div class="mtitle">${esc(x.name)}</div><div class="small muted">${esc([x.loc, x.type].filter(Boolean).join(' · '))}</div></div><span class="mtag">${esc(x.id)}</span></div>
+        <div class="small">${esc(x.contact || '')}${x.contact && x.phone ? ' · ' : ''}${tel(x.phone)}</div>
+        ${x.notes ? `<div class="mdesc">${esc(x.notes)}</div>` : ''}
+        ${L ? `<div class="flex small"><span class="pill">${plural(L.orders, 'order')}</span><span class="pill">${n0(L.done)} / ${n0(L.qty)} units</span>${L.late ? `<span class="pill bad">${L.late} overdue</span>` : ''}${L.value ? `<span class="pill">${eK(L.value)} open</span>` : ''}</div>` : '<div class="small muted">No production orders.</div>'}
+      </div>`; }).join('')}</div>` : `<div class="empty"><strong>No factories yet</strong>${esc(O.T.Factories?.note || '')}</div>`}
+      <div class="section-head mt"><h3>Suppliers</h3><div class="tools">${opsLink(b, 'Suppliers')}</div></div>
+      <div class="card">${O.suppliers.length ? filterBar(sc, [['type', 'Any material type', uniqOf(O.suppliers.map((s) => s.type))], ['loc', 'Any location', uniqOf(O.suppliers.map((s) => s.loc))], ['used', 'Bought from or not', [['yes', 'Bought from'], ['no', 'Not yet']]]], sups.length, O.suppliers.length, 'Search suppliers, notes, phones…') : ''}
+        ${sups.length ? `<div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Supplier</th><th>Type</th><th>Phone</th><th>Location</th><th>Notes</th><th class="r">Materials</th><th class="r">Bought</th></tr></thead><tbody>
+          ${sups.map((s) => `<tr><td><b>${esc(s.name)}</b><div class="small muted">${esc(s.id)}</div></td><td>${esc(s.type)}</td><td class="nowrap">${tel(s.phone)}</td><td>${esc(s.loc)}</td><td class="small note">${esc(s.note)}</td>
+            <td class="r num">${(mats[s.id] || []).length || ''}</td><td class="r num">${bought[s.id] ? eM(sumBy(bought[s.id], (p) => p.total)) : '<span class="muted">—</span>'}</td></tr>`).join('')}
+        </tbody></table></div>` : O.suppliers.length ? noMatch(sc) : '<div class="muted small">No suppliers yet.</div>'}</div>`;
   }
 
   /* ---- plan sheet (read-only, live from Google Sheets through the connector) ---- */
@@ -2428,6 +2945,7 @@
     if (type === 'biz') { const was = item.sheet; Object.assign(item, data); if (was !== item.sheet && UI.plans?.[item.id]) { UI.plans[item.id] = { data: null }; localStorage.removeItem(KEY + '.plan.' + item.id); }
       if (UI.mons?.[item.id]) { UI.mons[item.id] = { data: null }; localStorage.removeItem(KEY + '.mon.' + item.id); }
       if (UI.stores?.[item.id] && UI.stores[item.id].link !== item.store) UI.stores[item.id] = null;
+      if (UI.ops?.[item.id] && UI.ops[item.id].link !== item.ops) { UI.ops[item.id] = null; localStorage.removeItem(KEY + '.ops.' + item.id); }
       return commit(item.id, `Business details updated`); }
     if (item) {
       const wasDone = item.status;
@@ -2482,7 +3000,10 @@
       case 'plan-refresh': loadPlan(UI.tab, true); break;
       case 'mon-refresh': loadMonitor(UI.tab, true); break;
       case 'mon-checks': monChecks(UI.tab); break;
-      case 'store-refresh': loadStore(UI.tab, true); break;
+      case 'store-refresh': if (isStored(UI.tab)) loadStore(UI.tab, true); if (hasOps(UI.tab)) loadOps(UI.tab, true); break;
+      case 'ops-track': openForm('action', null, { title: t.dataset.title || '', notes: t.dataset.notes || '', priority: 'P1' }); break;
+      case 'ops-seg': UI.opsSeg = id; renderContent(); break;
+      case 'ops-checks': opsChecks(UI.tab); break;
       case 'store-checks': storeChecks(UI.tab); break;
       case 'store-retry': storeState(UI.tab).werror = ''; writeStore(UI.tab); break;
       case 'wf-clear': UI.wf[id] = {}; wfSave(); renderContent(); break;
