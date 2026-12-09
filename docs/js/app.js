@@ -604,7 +604,7 @@
       if (b.kind === 'job') { const nm = meetingsOf(b.id).filter(isUpcoming).pop(); next = nm ? `next ${fmtDate(nm.date)}` : `${m.open} open`; }
       else next = m.nextMs ? (m.nextMs.due ? `next ${fmtDate(m.nextMs.due)}` : esc(m.nextMs.title)) : `${m.open} open`;
       return item(b.id, bizColor(b), mk.html, b.short || b.name, `${esc(b.status || '')}${b.status ? ' · ' : ''}${next}`,
-        navRing(m.progress / 100, `${m.progress}% done`), alert ? `<span class="badge-count" title="${alert} overdue">${alert}</span>` : '', b.name, mk.cls);
+        '', alert ? `<span class="badge-count" title="${alert} overdue">${alert}</span>` : '', b.name, mk.cls);
     }).join('');
     const fu = finUsed(), alerts = finAlerts();
     const me = CLOUD && Cloud.me;
@@ -707,9 +707,9 @@
       meetings: work ? meetingsOf(b.id).filter(isUpcoming).length : 0, questions: of('questions', b.id).filter((q) => q.status === 'open').length };
     const subs = work ? WORK_SUBS : SUBS;
     const sub = subs.some(([k]) => k === (UI.sub[b.id] || 'overview')) ? (UI.sub[b.id] || 'overview') : 'overview';
-    const nextMeet = work ? meetingsOf(b.id).filter(isUpcoming).pop() : null;
     const spent = spentOn(b.id);
-    const nextMsTxt = m.nextMs ? `${esc(m.nextMs.title)} · ${dueText(m.nextMs.due)}` : 'No open milestone';
+    const mastered = isMastered(b.id), stored = isStored(b.id);
+    const sheetUrl = mastered ? monState(b.id).data?.url : stored ? storeState(b.id).data?.url : '';
     return `
       <section class="card hero">
         ${ring(m.progress)}
@@ -720,23 +720,48 @@
             <span class="pill ${hc}" title="Health score ${m.health}/100">${ic(hc === 'good' ? 'check' : 'alert')} ${hl} · ${m.health}</span>
             <span class="pill">${esc(b.status)}</span>
             ${b.partner ? `<span class="pill">${ic('users')} ${esc(b.partner)} · ${b.share === '' || b.share == null ? 'share to be agreed' : `my share ${b.share}%`}</span>` : ''}
-            ${work ? `<span class="pill">${ic('clock')} ${nextMeet ? `Next meeting: ${esc(nextMeet.title)} · ${fmtDate(nextMeet.date)}${nextMeet.time ? ' ' + esc(meetTime(nextMeet)) : ''}` : 'No meeting scheduled'}</span>` : `<span class="pill">${ic('flag')} Next: ${nextMsTxt}</span>`}
+            <span class="pill">${ic('flag')} ${heroNext(b, m)}</span>
+            <span class="pill" title="Logged and timed this week">${ic('clock')} ${fmtMin(m.weekMin)} this week</span>
             ${b.budget ? `<span class="pill ${spent > b.budget ? 'bad' : ''}">${ic('wallet')} ${money(spent, undefined, 1)} / ${money(b.budget, undefined, 1)}</span>` : ''}
-            ${isMastered(b.id) ? monPill(b) : ''}
-            ${isStored(b.id) ? storePill(b) : ''}
+            ${mastered ? monPill(b) : ''}
+            ${stored ? storePill(b) : ''}
           </div>
         </div>
         <div class="hero-actions">
-          ${isMastered(b.id) ? `${monState(b.id).data?.url ? `<a class="btn primary" href="${esc(monState(b.id).data.url)}" target="_blank" rel="noopener">${ic('edit')} Edit in Sheets</a>` : ''}<button class="btn" data-act="mon-refresh" title="Read the monitoring sheet again">${ic('refresh')} Refresh</button>`
-            : `${work ? `<button class="btn" data-act="add" data-type="meeting">${ic('users')} Meeting</button>` : `<button class="btn" data-act="add" data-type="log">${ic('clock')} Log</button>`}
-          <button class="btn primary" data-act="add" data-type="action">${ic('plus')} Action</button>
-          ${isStored(b.id) ? `${storeState(b.id).data?.url ? `<a class="btn" href="${esc(storeState(b.id).data.url)}" target="_blank" rel="noopener" title="Open the business sheet">${ic('file')} Sheet</a>` : ''}<button class="icon-btn" data-act="store-refresh" title="Read the business sheet again" aria-label="Read the business sheet again">${ic('refresh')}</button>` : ''}`}
-          <button class="icon-btn" data-act="edit-biz" title="Edit business">${ic('edit')}</button>
+          <button class="btn" data-act="add" data-type="log">${ic('clock')} Log</button>
+          ${mastered ? (sheetUrl ? `<a class="btn primary" href="${esc(sheetUrl)}" target="_blank" rel="noopener">${ic('edit')} Edit in Sheets</a>` : '')
+            : `<button class="btn primary" data-act="add" data-type="action">${ic('plus')} Action</button>`}
+          ${sheetUrl && !mastered ? `<a class="icon-btn" href="${esc(sheetUrl)}" target="_blank" rel="noopener" title="Open the business sheet" aria-label="Open the business sheet">${ic('file')}</a>` : ''}
+          ${mastered || stored ? `<button class="icon-btn" data-act="${mastered ? 'mon-refresh' : 'store-refresh'}" title="Read the sheet again" aria-label="Read the sheet again">${ic('refresh')}</button>` : ''}
+          <button class="icon-btn" data-act="edit-biz" title="Edit business" aria-label="Edit business">${ic('edit')}</button>
         </div>
       </section>
       <nav class="subtabs">${subs.map(([k, l]) => `<button class="subtab ${sub === k ? 'active' : ''}" data-act="sub" data-id="${k}">${l}${counts[k] ? `<span class="c">${counts[k]}</span>` : ''}</button>`).join('')}</nav>
       ${({ overview: work ? workOverview : overviewView, milestones: milestonesView, actions: actionsView, decisions: decisionsView, log: logView, deps: depsView, team: teamView,
         meetings: meetingsView, questions: questionsView, people: peopleView, knowledge: knowledgeView, plan: planView })[sub](b, m)}`;
+  }
+
+  /** the next thing on a business's calendar: a meeting (when it has them) or its next milestone */
+  function heroNext(b, m) {
+    const nm = b.kind === 'job' ? meetingsOf(b.id).filter(isUpcoming).pop() : null;
+    if (nm) return `Next meeting: ${esc(nm.title)} · ${fmtDate(nm.date)}${nm.time ? ' ' + esc(meetTime(nm)) : ''}`;
+    if (m.nextMs) return `Next: ${esc(m.nextMs.title)} · ${dueText(m.nextMs.due)}`;
+    return b.kind === 'job' ? 'No meeting scheduled' : 'No open milestone';
+  }
+
+  /** the same time card on every business: minutes per day, then the latest sessions and log entries */
+  function timeCard(b) {
+    const recent = of('logs', b.id).sort((x, y) => y.date.localeCompare(x.date) || (y.created || '').localeCompare(x.created || '')).slice(0, 5);
+    const total = of('logs', b.id).filter((l) => l.date > addDays(todayISO(), -14)).reduce((s, l) => s + (+l.minutes || 0), 0);
+    return `<div class="card">
+      <div class="card-head"><h3>Time invested — last 14 days</h3><span class="sub num">${fmtMin(total)} total</span></div>
+      ${activityChart(b)}
+      <div class="card-head mt"><h3>Sessions & log</h3><button class="btn sm ghost" data-act="sub" data-id="log">Open log</button></div>
+      <div class="list">${recent.length ? recent.map((l) => `<div class="row"><span class="small num muted" style="width:52px;flex:none">${fmtDate(l.date)}</span>
+        <div class="grow"><div class="title" style="white-space:nowrap">${esc(l.text || 'Log entry')}</div></div>
+        ${l.kind === 'session' ? '<span class="pill info">timer</span>' : ''}<span class="small num muted">${fmtMin(l.minutes)}</span></div>`).join('')
+        : '<div class="muted small">No sessions yet. Start the timer at the top, or press Log.</div>'}</div>
+    </div>`;
   }
 
   function dueText(due, done) {
@@ -779,7 +804,6 @@
     const ms = of('milestones', b.id).sort((x, y) => (x.due || '9').localeCompare(y.due || '9'));
     const waiting = of('deps', b.id).filter((d) => d.status !== 'resolved');
     const blocked = of('actions', b.id).filter(isBlocked);
-    const recent = of('logs', b.id).sort((x, y) => y.date.localeCompare(x.date)).slice(0, 4);
     const next = nextActions(b.id);
     return `
       <div class="grid kpis">
@@ -797,10 +821,7 @@
             <div class="list">${next.length ? next.map((a) => actionRow(a)).join('') : '<div class="empty"><strong>Nothing actionable</strong>Add an action or unblock one.</div>'}</div>
             <form class="quick mt" data-form="quick-action"><input class="input" name="title" placeholder="Quick add a next step and press Enter…" autocomplete="off"><button class="btn primary">${ic('plus')}</button></form>
           </div>
-          <div class="card">
-            <div class="card-head"><h3>Time invested — last 14 days</h3><span class="sub num">${fmtMin(of('logs', b.id).filter((l) => l.date > addDays(todayISO(), -14)).reduce((s, l) => s + (+l.minutes || 0), 0))} total</span></div>
-            ${activityChart(b)}
-          </div>
+          ${timeCard(b)}
         </div>
         <div class="stack">
           <div class="card">
@@ -820,10 +841,7 @@
               ${!waiting.length && !blocked.length ? '<div class="muted small">Nothing blocking — clear runway.</div>' : ''}
             </div>
           </div>
-          <div class="card">
-            <div class="card-head"><h3>Recent log</h3><button class="btn sm ghost" data-act="sub" data-id="log">Open log</button></div>
-            <div class="list">${recent.length ? recent.map((l) => `<div class="row"><span class="small num muted" style="width:52px">${fmtDate(l.date)}</span><div class="grow"><div class="title" style="white-space:nowrap">${esc(l.text)}</div></div><span class="small num muted">${fmtMin(l.minutes)}</span></div>`).join('') : '<div class="muted small">No entries yet.</div>'}</div>
-          </div>
+
         </div>
       </div>`;
   }
@@ -906,7 +924,7 @@
           <input class="input" name="minutes" type="number" min="0" placeholder="min" style="max-width:80px">
           <button class="btn primary">Log</button></form>
         ${Object.keys(days).length ? Object.entries(days).map(([date, ls]) => `<div class="log-day"><h4>${new Date(date + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}<span class="pill num">${fmtMin(ls.reduce((s, l) => s + (+l.minutes || 0), 0))}</span></h4>
-          ${ls.map((l) => `<div class="card log-entry"><div class="lm">${fmtMin(l.minutes)}${l.kind === 'session' ? '<br><span class="muted">timer</span>' : ''}</div>
+          ${ls.map((l) => `<div class="card log-entry ${ownLog(l) ? 'own' : ''}"><div class="lm">${fmtMin(l.minutes)}${l.kind === 'session' ? '<br><span class="muted">timer</span>' : ''}</div>
             <div><div class="lt">${esc(l.text)}</div>${l.wins ? `<div class="lx">✓ ${esc(l.wins)}</div>` : ''}${l.blockers ? `<div class="lx" style="color:var(--warn)">⚠ ${esc(l.blockers)}</div>` : ''}</div>
             <div class="row-actions"><button class="icon-btn" data-act="edit" data-type="log" data-id="${l.id}" aria-label="Edit">${ic('edit')}</button><button class="icon-btn" data-act="del" data-type="log" data-id="${l.id}" aria-label="Delete">${ic('trash')}</button></div></div>`).join('')}</div>`).join('') : '<div class="empty"><strong>No log entries</strong>Log even 10 minutes — consistency beats intensity.</div>'}
       </div>
@@ -1060,6 +1078,7 @@
             <div class="card-head"><h3>Meetings</h3><button class="btn sm ghost" data-act="sub" data-id="meetings">All minutes</button></div>
             <div class="list">${[...up, ...past.slice(0, 5)].map(meetingMini).join('') || '<div class="muted small">No meetings logged yet.</div>'}</div>
           </div>
+          ${timeCard(b)}
         </div>
         <div class="stack">
           <div class="card"><div class="card-head"><h3>Access & onboarding</h3><button class="btn sm ghost" data-act="sub" data-id="people">People</button></div>${accMatrix(b.id)}</div>
@@ -1252,13 +1271,14 @@
   }
 
   /** puts the sheet's records in place of the business's own (timer sessions stay) */
+  const ownLog = (l) => !!l && (l.kind === 'session' || l.local === true);
   function applyMonitors() {
     S.businesses.forEach((b) => {
       if (!isMastered(b.id)) return;
       const P = monState(b.id); if (!P.data?.sheets) return;
       if (!P.parsed) P.parsed = parseMonitor(P.data, b.id);
       MON_COLLS.forEach((c) => {
-        const keep = c === 'logs' ? S.logs.filter((x) => x.biz === b.id && x.kind === 'session') : [];
+        const keep = c === 'logs' ? S.logs.filter((x) => x.biz === b.id && ownLog(x)) : [];
         S[c] = S[c].filter((x) => x.biz !== b.id).concat(P.parsed.recs[c], keep);
       });
     });
@@ -1459,7 +1479,7 @@
     const P = storeState(b.id), w = P.parsed?.warns || [];
     if (P.werror) return `<button class="pill bad pill-btn" data-act="store-retry" title="${esc(P.werror)}">${ic('alert')} Not written to the sheet · retry</button>`;
     if (P.error && !P.data) return `<span class="pill bad" title="${esc(P.error)}">${ic('alert')} Business sheet not read · showing the last copy</span>`;
-    const st = P.writing || P.timer ? `<span class="pill info">${ic('refresh')} Writing to the sheet…</span>` : P.data ? `<span class="pill good" title="Read ${esc(new Date(P.data.readAt).toLocaleString('en-GB'))}${P.wroteAt ? ' · last written ' + esc(new Date(P.wroteAt).toLocaleString('en-GB')) : ''}">${ic('check')} In sync with the sheet</span>` : '';
+    const st = P.writing || P.timer ? `<span class="pill info">${ic('refresh')} Writing to the sheet…</span>` : ''; // in sync: nothing to say
     return st + (w.length ? `<button class="pill warn pill-btn" data-act="store-checks" title="Rows in the business sheet to fix">${ic('alert')} ${w.length} sheet check${w.length === 1 ? '' : 's'}</button>` : '');
   }
   function storeChecks(biz) {
@@ -2138,7 +2158,7 @@
     } else {
       const rec = Object.assign({ id: uid(type), biz, created: todayISO() }, data);
       if (type === 'action') stampDone(rec, '');
-      if (type === 'log') rec.kind = 'note';
+      if (type === 'log') { rec.kind = 'note'; if (isMastered(biz)) rec.local = true; }
       S[sc.coll].push(rec);
       commit(rec.biz, `${sc.label} added: “${rec.title || rec.text || rec.name || rec.category}”`);
       toast(`${sc.label} added`);
@@ -2163,7 +2183,8 @@
     if (!t) return;
     const act = t.dataset.act, id = t.dataset.id, type = t.dataset.type;
     if (act === 'close-modal-bg' && e.target !== t) return;
-    if (['add', 'edit', 'del', 'toggle', 'acc'].includes(act) && type !== 'biz' && isMastered(UI.tab)) { toast('This tab is edited in its monitoring sheet: use "Edit in Sheets".'); return; }
+    const ownOk = type === 'log' && (act === 'add' || ownLog(S.logs.find((x) => x.id === id)));
+    if (['add', 'edit', 'del', 'toggle', 'acc'].includes(act) && type !== 'biz' && !ownOk && isMastered(UI.tab)) { toast('This tab is edited in its monitoring sheet: use "Edit in Sheets".'); return; }
     switch (act) {
       case 'menu': $('.app').classList.add('sb-open'); break;
       case 'close-menu': $('.app').classList.remove('sb-open'); break;
@@ -2265,7 +2286,7 @@
     const f = e.target.dataset.form; if (!f) return;
     e.preventDefault();
     const fd = new FormData(e.target);
-    if ((f === 'quick-action' || f === 'quick-log') && isMastered(UI.tab)) return;
+    if (f === 'quick-action' && isMastered(UI.tab)) return;
     if (f === 'quick-action') {
       const title = String(fd.get('title') || '').trim(); if (!title) return;
       S.actions.push({ id: uid('action'), biz: UI.tab, title, milestoneId: '', owner: 'Me', priority: 'P2', status: 'todo', due: '', estimate: 30, deps: [], notes: '', created: todayISO(), doneAt: '' });
@@ -2273,7 +2294,7 @@
     }
     if (f === 'quick-log') {
       const text = String(fd.get('text') || '').trim(); if (!text) return;
-      S.logs.push({ id: uid('log'), biz: UI.tab, date: todayISO(), minutes: +fd.get('minutes') || 0, kind: 'note', text, wins: '', blockers: '' });
+      S.logs.push(Object.assign({ id: uid('log'), biz: UI.tab, date: todayISO(), minutes: +fd.get('minutes') || 0, kind: 'note', text, wins: '', blockers: '' }, isMastered(UI.tab) ? { local: true } : {}));
       commit(UI.tab, `Log entry added`); $('[data-form="quick-log"] input')?.focus();
     }
   });

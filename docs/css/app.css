@@ -865,7 +865,10 @@ i.acc-dot.na { border: 1px dotted var(--border-strong); opacity: 1; }
 .meet-body > .flex { flex-wrap: wrap; row-gap: 4px; }
 
 /* ---------- a tab whose master copy is a monitoring sheet: read-only here ---------- */
-.ro [data-act="add"], .ro .icon-btn[data-act="edit"], .ro [data-act="del"], .ro .rw-hint, .ro .row-actions, .ro form.quick, .ro .meet-add { display: none !important; }
+.ro [data-act="add"]:not([data-type="log"]), .ro .icon-btn[data-act="edit"], .ro [data-act="del"], .ro .rw-hint, .ro .row-actions, .ro form.quick:not([data-form="quick-log"]), .ro .meet-add { display: none !important; }
+/* your own log entries and timer sessions stay editable on a sheet-mastered business */
+.ro .log-entry.own .row-actions { display: flex !important; }
+.ro .log-entry.own .icon-btn[data-act="edit"], .ro .log-entry.own [data-act="del"] { display: inline-flex !important; }
 .ro .check, .ro .acc-dot { pointer-events: none; }
 .ro .ktitle { cursor: default; }
 .ro .kcard { cursor: default; }
