@@ -557,7 +557,7 @@
       { k: 'share', label: 'My ownership %', type: 'number' },
       { k: 'budget', label: `Budget (${S.settings.baseCurrency})`, type: 'number', help: 'Planned total spend to compare against in Financial Manager.' },
       ...(isWorkBiz(b) ? [{ k: 'sheet', label: 'Plan sheet (Google Sheets link)', full: 1, help: 'Read live and read-only in Data & models. Kept in your Drive data only.' },
-        { k: 'monitor', label: 'Monitoring sheet (Google Sheets link)', full: 1, help: 'The master copy of meetings, actions, people… When set, this tab is read from it and edited only in Sheets.' }]
+        { k: 'monitor', label: 'Monitoring sheet (Google Sheets link)', full: 1, help: 'The master copy of meetings, actions, people… When set, this tab is read from it, and every change you make in the app is written back into it.' }]
         : [{ k: 'store', label: 'Business sheet (Google Sheets link)', full: 1, help: 'The master copy of this business: the app reads it and writes every change back into it. Kept in your Drive data only.' },
           { k: 'ops', label: 'Operations sheet (Google Sheets link)', full: 1, help: 'Sales, products, production, stock, purchases, expenses, suppliers and factories. Read live; the app adds and edits rows in its input cells only, never its formulas.' }]),
     ] },
@@ -701,7 +701,7 @@
     if (UI.tab !== 'finance' && !BIZ(UI.tab)) UI.tab = S.businesses.length ? S.businesses[0].id : 'finance';
     if (CLOUD && !Cloud.ready && !S.fin && !S.businesses.length) el.innerHTML = `<div class="page"><div class="card connect"><div class="hero-icon">${ic('cloud')}</div><h3>Loading your workspace from Drive…</h3><p class="muted">This takes a few seconds the first time on a device.</p></div></div>`;
     else if (UI.tab === 'finance') el.innerHTML = `<div class="page">${financeView()}</div>`;
-    else el.innerHTML = `<div class="page${isMastered(UI.tab) ? ' ro' : ''}">${bizView(BIZ(UI.tab))}</div>`;
+    else el.innerHTML = `<div class="page">${bizView(BIZ(UI.tab))}</div>`;
     const cb = BIZ(UI.tab);
     if (isMastered(cb?.id)) setTimeout(() => loadMonitor(cb.id), 0);
     if (isStored(cb?.id)) setTimeout(() => loadStore(cb.id), 0);
@@ -1000,9 +1000,8 @@
           </div>
         <div class="hero-actions">
           <button class="btn" data-act="add" data-type="log">${ic('clock')} Log</button>
-          ${mastered ? (sheetUrl ? `<a class="btn primary" href="${esc(sheetUrl)}" target="_blank" rel="noopener">${ic('edit')} Edit in Sheets</a>` : '')
-            : `<button class="btn primary" data-act="add" data-type="action">${ic('plus')} Action</button>`}
-          ${sheetUrl && !mastered ? `<a class="icon-btn" href="${esc(sheetUrl)}" target="_blank" rel="noopener" title="Open the business sheet" aria-label="Open the business sheet">${ic('file')}</a>` : ''}
+          <button class="btn primary" data-act="add" data-type="action">${ic('plus')} Action</button>
+          ${sheetUrl ? `<a class="icon-btn" href="${esc(sheetUrl)}" target="_blank" rel="noopener" title="Open the ${mastered ? 'monitoring' : 'business'} sheet" aria-label="Open the ${mastered ? 'monitoring' : 'business'} sheet">${ic('file')}</a>` : ''}
           ${ops && opsState(b.id).data?.url ? `<a class="icon-btn" href="${esc(opsState(b.id).data.url)}" target="_blank" rel="noopener" title="Open the operations sheet" aria-label="Open the operations sheet">${ic('monitor')}</a>` : ''}
           ${mastered || stored || ops ? `<button class="icon-btn" data-act="${mastered ? 'mon-refresh' : 'store-refresh'}" title="Read the sheet${stored && ops ? 's' : ''} again" aria-label="Read the sheet again">${ic('refresh')}</button>` : ''}
           <button class="icon-btn" data-act="edit-biz" title="Edit business" aria-label="Edit business">${ic('edit')}</button>
@@ -1444,7 +1443,7 @@
         : all.length ? noMatch(sc) : '<div class="empty"><strong>No notes yet</strong>Keep context, use cases, systems and ideas here.</div>'}`;
   }
 
-  /* ---- monitoring sheet: the master copy of a work business, read live and read-only ---- */
+  /* ---- monitoring sheet: the master copy of a work business, read live and written back row by row ---- */
   const MON_COLLS = ['people', 'meetings', 'actions', 'decisions', 'questions', 'notes', 'logs'];
   const MON_MAP = {
     act: { todo: 'To do', doing: 'In progress', blocked: 'Blocked', done: 'Done' },
@@ -1465,13 +1464,14 @@
   async function loadMonitor(biz, force) {
     const P = monState(biz);
     if (P.loading || !isMastered(biz)) return;
-    if (Cloud.dirty || Cloud.pushing) { setTimeout(() => loadMonitor(biz, force), 1200); return; } // the server reads the link from saved data
+    if (Cloud.dirty || Cloud.pushing || P.timer || P.writing) { setTimeout(() => loadMonitor(biz, force), 1200); return; } // our changes are written first; the server reads the link from saved data
     if (!force && P.tried && Date.now() - (P.data?.readAt || 0) < 120000) return;
     if (!CLOUD || !Cloud.session) { P.error = 'Sign in to read the monitoring sheet.'; return; }
     P.loading = true; P.tried = true; P.error = '';
     try {
       const d = await api('plan', { biz, which: 'monitor' });
       if (d.linked === false) throw new Error('No monitoring sheet link is saved on this business yet.');
+      if (P.timer || P.writing) return; // a change was made meanwhile: it is written first, then read again
       P.data = d; P.parsed = null;
       try { localStorage.setItem(KEY + '.mon.' + biz, JSON.stringify(d)); } catch (e) { /* keep it in memory only */ }
       if (force) toast('Monitoring sheet read');
@@ -1549,24 +1549,82 @@
     return { recs, warns };
   }
 
-  /** puts the sheet's records in place of the business's own (timer sessions stay) */
+  /** timer sessions and notes kept in the app only (from before the sheet was written): never in the sheet */
   const ownLog = (l) => !!l && (l.kind === 'session' || l.local === true);
+  const monLabel = (map, v) => (v ? map[v] || v : '');
+  const pName = (id) => S.people.find((p) => p.id === id)?.name || '';
+  // [tab, collection, ID header, record → the row's cells by header]: the monitoring sheet's own layout
+  const MON_TABS = [
+    ['People', 'people', 'Person ID', (p) => Object.assign({ Name: p.name || '', Side: monLabel(MON_MAP.side, p.side), Role: p.role || '', Organisation: p.org || '', Squad: p.squad || '', Contact: p.contact || '', Notes: p.notes || '' },
+      Object.fromEntries(ACC.map(([k, l]) => [l, monLabel(MON_MAP.acc, p['acc_' + k])])))],
+    ['Meetings', 'meetings', 'Meeting ID', (m) => ({ Date: m.date || '', Start: m.time || '', End: m.end || '', Title: m.title || '', Type: m.kind || '', Place: m.place || '',
+      Attendees: (m.attendees || []).map(pName).filter(Boolean).join(', '), 'Other attendees': m.guests || '', 'Minutes / notes': m.notes || '' })],
+    ['Actions', 'actions', 'Action ID', (a) => ({ Action: a.title || '', Owner: a.owner || 'Me', Priority: monLabel(MON_MAP.prio, a.priority), Status: monLabel(MON_MAP.act, a.status), Due: a.due || '',
+      'Meeting ID': a.meetingId || '', 'Depends on': (a.deps || []).join(', '), Notes: a.notes || '', Created: a.created || '', 'Done on': a.status === 'done' ? a.doneAt || '' : '' })],
+    ['Decisions', 'decisions', 'Decision ID', (d) => ({ Date: d.date || '', 'Decision to make': d.title || '', Context: d.context || '', Options: d.options || '', 'Decision taken': d.decision || '',
+      Rationale: d.rationale || '', Status: monLabel(MON_MAP.dec, d.status), Impact: monLabel(MON_MAP.impact, d.impact), Owner: d.owner || 'Me', 'Meeting ID': d.meetingId || '' })],
+    ['Questions', 'questions', 'Question ID', (q) => ({ Question: q.title || '', 'Who can answer': q.askTo || '', Status: monLabel(MON_MAP.q, q.status), Raised: q.raised || '', 'Answered on': q.answeredOn || '',
+      'Meeting ID': q.meetingId || '', Answer: q.answer || '' })],
+    ['Knowledge', 'notes', 'Note ID', (n) => ({ Section: monLabel(MON_MAP.note, n.kind), Title: n.title || '', Date: n.date || '', Details: n.body || '' })],
+    ['Log', 'logs', 'Log ID', (l) => ({ Date: l.date || '', Minutes: +l.minutes || '', 'What was done': l.text || '', Wins: l.wins || '', Blockers: l.blockers || '' }), (l) => !ownLog(l)],
+  ];
+  /** the business's records → the rows the monitoring sheet should hold, by tab and ID */
+  function monRows(biz) {
+    const out = {};
+    MON_TABS.forEach(([tab, coll, idh, row, keep]) => {
+      out[tab] = {};
+      of(coll, biz).filter(keep || (() => true)).forEach((r) => { out[tab][r.id] = Object.assign({ [idh]: r.id }, row(r)); });
+    });
+    return out;
+  }
+  const snapMon = (biz) => JSON.stringify(Object.fromEntries(MON_COLLS.map((c) => [c, of(c, biz)])));
+  /** puts newly read sheet records in place of the business's own (timer sessions stay), once per read */
   function applyMonitors() {
     S.businesses.forEach((b) => {
       if (!isMastered(b.id)) return;
-      const P = monState(b.id); if (!P.data?.sheets) return;
-      if (!P.parsed) P.parsed = parseMonitor(P.data, b.id);
+      const P = monState(b.id); if (!P.data?.sheets || P.parsed) return;
+      P.parsed = parseMonitor(P.data, b.id);
       MON_COLLS.forEach((c) => {
         const keep = c === 'logs' ? S.logs.filter((x) => x.biz === b.id && ownLog(x)) : [];
         S[c] = S[c].filter((x) => x.biz !== b.id).concat(P.parsed.recs[c], keep);
       });
+      P.base = monRows(b.id); P.snap = snapMon(b.id);
     });
+  }
+  /** after any change: write the rows that differ from the monitoring sheet */
+  async function writeMon(biz) {
+    const P = monState(biz);
+    if (!P.base || !P.data?.sheets) return;
+    if (P.writing) { P.again = true; return; }
+    const cur = monRows(biz), snap = snapMon(biz), ops = [];
+    const has = new Set(P.data.sheets.map((x) => x.title.trim().toLowerCase()));
+    MON_TABS.forEach(([tab, , idh]) => {
+      if (!has.has(tab.toLowerCase())) return; // not in this sheet: never written
+      const a = P.base[tab] || {}, c = cur[tab] || {};
+      const upserts = Object.keys(c).filter((id) => JSON.stringify(c[id]) !== JSON.stringify(a[id])).map((id) => c[id]);
+      const deletes = Object.keys(a).filter((id) => !c[id]);
+      if (upserts.length || deletes.length) ops.push({ tab, id: idh, upserts, deletes });
+    });
+    if (!ops.length) { P.snap = snap; if (P.werror) { P.werror = ''; if (UI.tab === biz) renderContent(); } return; }
+    P.writing = true; P.werror = '';
+    if (UI.tab === biz) renderContent();
+    try {
+      await api('storewrite', { biz, which: 'monitor', ops });
+      P.base = cur; P.snap = snap; P.wroteAt = Date.now();
+    } catch (e) { P.werror = e.message; toast(`Not written to the monitoring sheet: ${e.message}`, true); }
+    finally {
+      P.writing = false;
+      if (P.again) { P.again = false; writeMon(biz); }
+      if (UI.tab === biz) renderContent();
+    }
   }
 
   /** shown in the hero only when the sheet could not be read or has rows to fix */
   function monPill(b) {
     const P = monState(b.id), w = P.parsed?.warns || [];
+    if (P.werror) return `<button class="pill bad pill-btn" data-act="mon-retry" title="${esc(P.werror)}">${ic('alert')} Not written to the sheet · retry</button>`;
     if (P.error) return `<span class="pill bad" title="${esc(P.error)}">${ic('alert')} Monitoring sheet not read · showing the last copy</span>`;
+    if (P.writing || P.timer) return `<span class="pill info">${ic('refresh')} Writing to the sheet…</span>`;
     return w.length ? `<button class="pill warn pill-btn" data-act="mon-checks" title="Rows in the monitoring sheet to fix">${ic('alert')} ${w.length} sheet check${w.length === 1 ? '' : 's'}</button>` : '';
   }
   function monChecks(biz) {
@@ -1735,6 +1793,13 @@
       STORE_TABS.forEach(([, c]) => { S[c] = S[c].filter((x) => x.biz !== b.id).concat(colls[c] || []); });
       Object.assign(b, kv); n++;
     });
+    S.businesses.forEach((b) => {
+      const P = UI.mons?.[b.id];
+      if (!P?.snap || !isMastered(b.id) || P.timer || P.writing) return;
+      const colls = JSON.parse(P.snap);
+      MON_COLLS.forEach((c) => { S[c] = S[c].filter((x) => x.biz !== b.id).concat(colls[c] || []); });
+      n++;
+    });
     return n;
   }
   /** after any change: write the rows that differ from the sheet */
@@ -1743,6 +1808,11 @@
       if (!isStored(b.id)) return;
       const P = storeState(b.id); if (!P.base) return;
       clearTimeout(P.timer); P.timer = setTimeout(() => { P.timer = 0; writeStore(b.id); }, 900);
+    });
+    S.businesses.forEach((b) => {
+      if (!isMastered(b.id)) return;
+      const P = monState(b.id); if (!P.base) return;
+      clearTimeout(P.timer); P.timer = setTimeout(() => { P.timer = 0; writeMon(b.id); }, 900);
     });
   }
   async function writeStore(biz) {
@@ -3137,7 +3207,7 @@
     } else {
       const rec = Object.assign({ id: uid(type), biz, created: todayISO() }, data);
       if (type === 'action') stampDone(rec, '');
-      if (type === 'log') { rec.kind = 'note'; if (isMastered(biz)) rec.local = true; }
+      if (type === 'log') rec.kind = 'note';
       S[sc.coll].push(rec);
       commit(rec.biz, `${sc.label} added: “${rec.title || rec.text || rec.name || rec.category}”`);
       toast(`${sc.label} added`);
@@ -3162,8 +3232,6 @@
     if (!t) return;
     const act = t.dataset.act, id = t.dataset.id, type = t.dataset.type;
     if (act === 'close-modal-bg' && e.target !== t) return;
-    const ownOk = type === 'log' && (act === 'add' || ownLog(S.logs.find((x) => x.id === id)));
-    if (['add', 'edit', 'del', 'toggle', 'acc'].includes(act) && type !== 'biz' && !ownOk && isMastered(UI.tab)) { toast('This tab is edited in its monitoring sheet: use "Edit in Sheets".'); return; }
     switch (act) {
       case 'menu': $('.app').classList.add('sb-open'); break;
       case 'close-menu': $('.app').classList.remove('sb-open'); break;
@@ -3191,6 +3259,7 @@
       case 'ops-receive': opsForm(UI.tab, 'Production', +t.dataset.row, { 'Qty Completed': +t.dataset.qty, Status: 'Completed' }); break;
       case 'store-checks': storeChecks(UI.tab); break;
       case 'store-retry': storeState(UI.tab).werror = ''; writeStore(UI.tab); break;
+      case 'mon-retry': monState(UI.tab).werror = ''; writeMon(UI.tab); break;
       case 'wf-clear': UI.wf[id] = {}; wfSave(); renderContent(); break;
       case 'wf-set': { const [sc, k, ...v] = id.split(':'), f = wfOf(sc), val = v.join(':'); f[k] = f[k] === val ? '' : val; if (k === 'col') delete f.val; wfSave(); renderContent(); break; }
       case 'edit': { const item = S[SCHEMA[type].coll].find((x) => x.id === id); if (item) openForm(type, item); break; }
@@ -3271,7 +3340,6 @@
     const f = e.target.dataset.form; if (!f) return;
     e.preventDefault();
     const fd = new FormData(e.target);
-    if (f === 'quick-action' && isMastered(UI.tab)) return;
     if (f === 'quick-action') {
       const title = String(fd.get('title') || '').trim(); if (!title) return;
       S.actions.push({ id: uid('action'), biz: UI.tab, title, milestoneId: '', owner: 'Me', priority: 'P2', status: 'todo', due: '', estimate: 30, deps: [], notes: '', created: todayISO(), doneAt: '' });
@@ -3279,7 +3347,7 @@
     }
     if (f === 'quick-log') {
       const text = String(fd.get('text') || '').trim(); if (!text) return;
-      S.logs.push(Object.assign({ id: uid('log'), biz: UI.tab, date: todayISO(), minutes: +fd.get('minutes') || 0, kind: 'note', text, wins: '', blockers: '' }, isMastered(UI.tab) ? { local: true } : {}));
+      S.logs.push({ id: uid('log'), biz: UI.tab, date: todayISO(), minutes: +fd.get('minutes') || 0, kind: 'note', text, wins: '', blockers: '' });
       commit(UI.tab, `Log entry added`); $('[data-form="quick-log"] input')?.focus();
     }
   });
@@ -3336,7 +3404,6 @@
 
   /* drag & drop on the kanban */
   function bindDnD() {
-    if (isMastered(UI.tab)) { $$('.kcard').forEach((c) => c.removeAttribute('draggable')); return; }
     $$('.kcard').forEach((c) => {
       c.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', c.dataset.id); c.classList.add('dragging'); });
       c.addEventListener('dragend', () => c.classList.remove('dragging'));

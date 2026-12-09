@@ -6,7 +6,8 @@
  *    No code path writes to it, and storeWrite_ refuses it by ID. FinEngine.gs (a copy of
  *    docs/js/fin-engine.js) does the maths.
  *  - Linked sheets: a business can link a "plan sheet" (technical plan) and a "monitoring sheet" (the master
- *    copy of its meetings, actions, people...). Both are read READ-ONLY.
+ *    copy of its meetings, actions, people...). The plan sheet is read READ-ONLY; the monitoring sheet is read
+ *    like the others, and storeWrite_ writes the app's changes back into its own tabs (MON_TABS), row by row.
  *  - Business sheet ("store"): a business can link its own sheet as the master copy of its records. It is
  *    read like the others, and the app writes its changes back row by row (matched on the ID in column A).
  *  - Operations sheet ("ops": sales, products, production, stock, purchases, expenses...): read like the
@@ -41,7 +42,7 @@ function doPost(e) {
       case 'sync':      data = sync_(req.rev, req.finRev); break;
       case 'fin':       data = finSafe_(''); break;
       case 'plan':      data = plan_(req.biz, ['monitor', 'store', 'ops'].indexOf(req.which) >= 0 ? req.which : 'sheet'); break;
-      case 'storewrite': data = storeWrite_(user, req.biz, req.ops, req.kv); break;
+      case 'storewrite': data = storeWrite_(user, req.biz, req.ops, req.kv, req.which === 'monitor' ? 'monitor' : 'store'); break;
       case 'opsschema': data = opsSchema_(req.biz); break;
       case 'opswrite':  data = opsWrite_(user, req.biz, req.edit); break;
       case 'save':      data = save_(user, req.rev, req.state); break;
@@ -248,6 +249,9 @@ const PLAN_MAX_ROWS = 600, PLAN_MAX_COLS = 30, STORE_MAX_ROWS = 3000;
 // the business-sheet tabs the app writes, and the ID header in column A of each (as in the app's STORE_TABS)
 const STORE_TABS = { Milestones: 'Milestone ID', Actions: 'Action ID', Decisions: 'Decision ID', Log: 'Log ID', Dependencies: 'Dependency ID',
   Risks: 'Risk ID', People: 'Person ID', Transactions: 'Transaction ID', History: 'History ID' };
+/** The tabs of a work business's monitoring sheet the app writes, each with the ID header of its column A. */
+const MON_TABS = { Meetings: 'Meeting ID', Actions: 'Action ID', Decisions: 'Decision ID', Questions: 'Question ID',
+  People: 'Person ID', Knowledge: 'Note ID', Log: 'Log ID' };
 
 /**
  * Every tab of a sheet linked to a business. Filters and hidden rows do not apply.
@@ -285,18 +289,21 @@ function plan_(biz, which) {
  * Rows are matched on the ID in column A under the header; only the named columns are written, so
  * columns you add yourself are kept. kv: [['Name', 'My business'], …] updates the Business tab (Field / Value).
  */
-function storeWrite_(user, biz, ops, kv) {
+function storeWrite_(user, biz, ops, kv, which) {
   const st = readState_().state || {};
   const b = (st.businesses || []).filter(function (x) { return x && x.id === biz; })[0];
   if (!b) throw new Error('Unknown business.');
-  const m = /\/d\/([a-zA-Z0-9_-]{20,})/.exec(String(b.store || ''));
-  if (!m) throw new Error('No business sheet is linked to ' + b.name + '.');
+  const mon = which === 'monitor', TABS = mon ? MON_TABS : STORE_TABS;
+  if (mon && b.kind !== 'job') throw new Error('Only a work business has a monitoring sheet.');
+  if (mon && kv && kv.length) throw new Error('A monitoring sheet has no Business tab.');
+  const m = /\/d\/([a-zA-Z0-9_-]{20,})/.exec(String((mon ? b.monitor : b.store) || ''));
+  if (!m) throw new Error('No ' + (mon ? 'monitoring' : 'business') + ' sheet is linked to ' + b.name + '.');
   const id = m[1];
   if (id === finSheetId_()) throw new Error('Refused: that link is the Fin Tracking sheet, which is never written to.');
   if (id === SpreadsheetApp.getActive().getId()) throw new Error('Refused: that link is Command Center Data itself.');
   // only the app's own tabs, each with its own ID header: never Access, Settings or any other tab of the linked sheet
   (ops || []).forEach(function (op) {
-    if (!op || !STORE_TABS.hasOwnProperty(op.tab) || STORE_TABS[op.tab] !== op.id) throw new Error('Refused: "' + (op && op.tab) + '" is not a business-sheet tab the app writes.');
+    if (!op || !TABS.hasOwnProperty(op.tab) || TABS[op.tab] !== op.id) throw new Error('Refused: "' + (op && op.tab) + '" is not a ' + (mon ? 'monitoring' : 'business') + '-sheet tab the app writes.');
   });
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
@@ -313,7 +320,7 @@ function storeWrite_(user, biz, ops, kv) {
     const data = [], drops = [];
     let n = 0;
     (ops || []).forEach(function (op) {
-      if (!gid.hasOwnProperty(op.tab)) throw new Error('The business sheet has no "' + op.tab + '" tab.');
+      if (!gid.hasOwnProperty(op.tab)) throw new Error('The ' + (mon ? 'monitoring' : 'business') + ' sheet has no "' + op.tab + '" tab.');
       const vals = Sheets.Spreadsheets.Values.get(id, q(op.tab) + '!A1:' + col_(PLAN_MAX_COLS) + STORE_MAX_ROWS).values || [];
       const h = vals.findIndex(function (r) { return String(r[0] || '').trim() === op.id; });
       if (h < 0) throw new Error(op.tab + ': header "' + op.id + '" not found in column A.');
@@ -350,7 +357,7 @@ function storeWrite_(user, biz, ops, kv) {
       drops.sort(function (a, c) { return c.row - a.row; }); // bottom first, so row numbers stay valid
       Sheets.Spreadsheets.batchUpdate({ requests: drops.map(function (d) { return { deleteDimension: { range: { sheetId: d.sheetId, dimension: 'ROWS', startIndex: d.row, endIndex: d.row + 1 } } }; }) }, id);
     }
-    log_(user.email, 'store', b.name + ': ' + n + ' written, ' + drops.length + ' removed');
+    log_(user.email, mon ? 'monitor' : 'store', b.name + ': ' + n + ' written, ' + drops.length + ' removed');
     return { written: n, removed: drops.length, at: Date.now() };
   } finally { lock.releaseLock(); }
 }
