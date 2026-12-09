@@ -1537,6 +1537,9 @@ a.tel:hover { color: var(--accent); border-bottom-color: var(--accent); }
   color: var(--biz, var(--accent)); background: color-mix(in srgb, var(--biz, var(--accent)) 13%, transparent); }
 .sec-title .st-ic svg { width: 15px; height: 15px; }
 .ops-head { align-items: flex-end; }
+.ops-head.bare { justify-content: flex-end; }
+/* the summary boxes never touch the filter bar or the bar under them */
+.kpis + .filters, .kpis + .plan-bar { margin-top: var(--gap); }
 .ops-head h3 { margin: 0 0 2px; }
 .ops-head .tools, .card-head .flex { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .icon-btn.ops-ed { padding: 3px; opacity: .5; vertical-align: middle; }
@@ -1553,3 +1556,10 @@ button.sz:hover { box-shadow: 0 0 0 2px color-mix(in srgb, var(--biz, var(--acce
   border-radius: 10px; padding: 10px 12px; font-size: 12.5px; color: var(--text-secondary); }
 .ops-note svg { width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--accent); }
 .ops-auto .small { line-height: 1.6; }
+
+/* ---------- logo field (Edit business) ---------- */
+.logo-field { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.logo-prev { width: 104px; height: 68px; border-radius: 12px; display: grid; place-items: center; padding: 8px; box-sizing: border-box; border: 1px solid var(--border); flex: none; }
+.logo-prev img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+.logo-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.logo-key { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }

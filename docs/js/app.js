@@ -548,6 +548,7 @@
       { k: 'sector', label: 'Sector (shown above the name)', full: 1, help: 'For example: Retail · Cairo' },
       { k: 'wa', label: 'Brand colour', help: 'Hex, e.g. #3366FF. The page takes this colour.' },
       { k: 'wb', label: 'Second colour', help: 'Hex. Text and logo tile on the banner.' },
+      { k: 'logo', label: 'Logo', type: 'logo', full: 1, help: 'PNG, JPG, WebP or SVG (best: SVG or a transparent PNG). Kept in your Drive data.' },
       { k: 'world', label: 'Motif', type: 'select', options: opt(WORLDS), full: 1 },
       { k: 'status', label: 'Stage', type: 'select', options: opt(['Idea', 'Planning', 'Setup', 'Building', 'Launched', 'Operating', 'Paused']) },
       { k: 'startDate', label: 'Start date', type: 'date' },
@@ -557,7 +558,7 @@
       ...(isWorkBiz(b) ? [{ k: 'sheet', label: 'Plan sheet (Google Sheets link)', full: 1, help: 'Read live and read-only in Data & models. Kept in your Drive data only.' },
         { k: 'monitor', label: 'Monitoring sheet (Google Sheets link)', full: 1, help: 'The master copy of meetings, actions, people… When set, this tab is read from it and edited only in Sheets.' }]
         : [{ k: 'store', label: 'Business sheet (Google Sheets link)', full: 1, help: 'The master copy of this business: the app reads it and writes every change back into it. Kept in your Drive data only.' },
-          { k: 'ops', label: 'Operations sheet (Google Sheets link)', full: 1, help: 'Sales, products, production, stock, purchases, expenses, suppliers and factories. Read live and read-only: the app never changes it.' }]),
+          { k: 'ops', label: 'Operations sheet (Google Sheets link)', full: 1, help: 'Sales, products, production, stock, purchases, expenses, suppliers and factories. Read live; the app adds and edits rows in its input cells only, never its formulas.' }]),
     ] },
     settings: { label: 'Settings', fields: () => [
       { k: 'theme', label: 'Theme (this device)', type: 'select', options: opt(THEMES.map(([k, l]) => [k, l === 'System' ? 'System (follow the device)' : l])) },
@@ -1006,7 +1007,7 @@
           <button class="icon-btn" data-act="edit-biz" title="Edit business" aria-label="Edit business">${ic('edit')}</button>
         </div>
       </section>
-      <nav class="subtabs ${ops ? 'grouped' : ''}">${subs.map(([k, l]) => `${ops && k === 'overview' ? '<span class="subtab-group">Operations</span>' : ''}${ops && k === 'milestones' ? '<span class="subtab-sep" aria-hidden="true"></span><span class="subtab-group">Tracking</span>' : ''}<button class="subtab ${sub === k ? 'active' : ''}" data-act="sub" data-id="${k}">${l}${counts[k] ? `<span class="c ${k === 'production' ? 'bad' : ''}">${counts[k]}</span>` : ''}</button>`).join('')}</nav>
+      <nav class="subtabs ${ops ? 'grouped' : ''}">${subs.map(([k, l]) => `${ops && k === 'milestones' ? '<span class="subtab-sep" aria-hidden="true"></span>' : ''}<button class="subtab ${sub === k ? 'active' : ''}" data-act="sub" data-id="${k}">${l}${counts[k] ? `<span class="c ${k === 'production' ? 'bad' : ''}">${counts[k]}</span>` : ''}</button>`).join('')}</nav>
       ${({ overview: work ? workOverview : ops ? opsOverview : overviewView, milestones: milestonesView, actions: actionsView, decisions: decisionsView, log: logView, deps: depsView, team: teamView,
         meetings: meetingsView, questions: questionsView, people: peopleView, knowledge: knowledgeView, plan: planView,
         sales: opsSales, products: opsProducts, production: opsProduction, materials: opsMaterials, money: opsMoney, partners: opsPartners })[sub](b, m)}`;
@@ -1947,7 +1948,7 @@
     const url = opsState(b.id).data?.url, g = opsOf(b.id)?.T[tab]?.gid;
     return url ? `<a class="btn" href="${esc(url + (g != null ? '#gid=' + g : ''))}" target="_blank" rel="noopener">${ic('link')} ${esc(label)}</a>` : '';
   }
-  const opsHead = (b, title, tab, extra = '', sub = '') => `<div class="section-head ops-head"><div><h3>${title}</h3>${sub ? `<div class="small muted">${sub}</div>` : ''}</div><div class="tools">${extra}${opsLink(b, tab)}</div></div>`;
+  const opsHead = (b, title, tab, extra = '') => `<div class="section-head ops-head ${title ? '' : 'bare'}">${title ? `<h3>${title}</h3>` : ''}<div class="tools">${extra}${opsLink(b, tab)}</div></div>`;
   const addBtn = (tab, label, pre, cls = 'primary') => `<button class="btn sm ${cls}" data-act="ops-add" data-tab="${esc(tab)}" ${pre ? `data-pre="${esc(JSON.stringify(pre))}"` : ''}>${ic('plus')} ${esc(label)}</button>`;
   const editBtn = (tab, row, title = 'Edit') => (row ? `<button class="icon-btn ops-ed" data-act="ops-edit" data-tab="${esc(tab)}" data-row="${row}" title="${esc(title)}" aria-label="${esc(title)}">${ic('edit')}</button>` : '');
   /** shown instead of a view while the sheet is being read or could not be read */
@@ -2211,7 +2212,7 @@
   function opsSales(b) {
     const O = opsOf(b.id); if (!O) return opsGate(b);
     const d = O.dash, sc = 'osl', f = wfOf(sc);
-    const head = opsHead(b, 'Sales', 'Sales', addBtn('Sales', 'Order line'), 'One row per product in an order · only Delivered counts as a sale') + `<div class="grid kpis">
+    const head = opsHead(b, '', 'Sales', addBtn('Sales', 'Order line')) + `<div class="grid kpis">
       ${kpi('Revenue (delivered)', eK(d.revenue), 'orders marked Delivered')}
       ${kpi('Orders delivered', n0(d.orders), `${plural(d.units || 0, 'unit')} sold`)}
       ${kpi('Average order', eK(d.aov), 'per delivered order')}
@@ -2252,7 +2253,7 @@
     const onOrder = (ps) => sumBy(ps, (p) => sumBy(openBy[p.id] || [], (x) => x.qty - x.done));
     const priced = all.filter((p) => p.priced).length, outN = all.filter((p) => st(p) === 'out').length, lowN = all.filter((p) => st(p) === 'low').length;
     const stTxt = { out: 'Out of stock', low: 'Low', ok: 'In stock' };
-    return opsHead(b, 'Products', 'Products', addBtn('Products', 'Product'), 'One row per style and size · tap a size to edit it') + `<div class="grid kpis">
+    return opsHead(b, '', 'Products', addBtn('Products', 'Product')) + `<div class="grid kpis">
         ${kpi('Styles', uniqOf(all.map((p) => p.name)).length, `${plural(all.length, 'size')} (SKUs)`)}
         ${kpi('Units in stock', n0(d.inStock ?? sumBy(all, (p) => p.stock)), `${eK(d.finished ?? sumBy(all, (p) => p.value))} at cost`)}
         ${kpi('Out of stock', outN, `${lowN} low${O.lowAt != null ? ` · alert at ${n0(O.lowAt)} units` : ''}`, outN ? 'warnv' : '')}
@@ -2285,7 +2286,7 @@
     const nextDue = open.map((p) => p.due).filter(Boolean).sort()[0];
     const list = all.filter((p) => (!f.fac || p.fid === f.fac) && (!f.status || p.status === f.status) && (!f.late || prodLate(p)) && wq(sc, p.id, p.pid, p.name, p.size, O.facName.get(p.fid)));
     const groups = Object.entries(groupBy(list, (p) => p.fid));
-    return opsHead(b, 'Production', 'Production', addBtn('Production', 'Production order'), 'Orders at the factories · enter Qty Completed when goods arrive: it is added to stock') + `<div class="grid kpis">
+    return opsHead(b, '', 'Production', addBtn('Production', 'Production order')) + `<div class="grid kpis">
         ${kpi('Open orders', open.length, `${n0(sumBy(open, (p) => p.qty - p.done))} units still to receive`)}
         ${kpi('Units received', `${n0(done)}<small> / ${n0(qty)}</small>`, qty ? `${pctOf(done / qty)} of units ordered` : 'nothing ordered')}
         ${kpi('Open value', eK(d.openValue ?? sumBy(open, (p) => p.cost)), 'cost of open orders')}
@@ -2316,7 +2317,7 @@
     const lowOut = all.filter((m) => /out|low/i.test(m.status));
     const list = all.filter((m) => (!f.type || m.type === f.type) && (!f.status || m.status === f.status) && (!f.sup || m.sid === f.sup) && wq(sc, m.id, m.name, m.type, O.supName.get(m.sid)));
     const groups = Object.entries(groupBy(list, (m) => m.type)).sort((a, c) => sumBy(c[1], (m) => m.value) - sumBy(a[1], (m) => m.value));
-    return opsHead(b, 'Materials', 'Materials', addBtn('Materials', 'Material') + addBtn('Warehouse', 'Stock movement', null, ''), 'Fabric, accessories and packaging · purchases add to stock automatically') + `<div class="grid kpis">
+    return opsHead(b, '', 'Materials', addBtn('Materials', 'Material') + addBtn('Warehouse', 'Stock movement', null, '')) + `<div class="grid kpis">
         ${kpi('Materials', all.length, `${plural(uniqOf(all.map((m) => m.type)).length, 'type')} · ${plural(uniqOf(all.map((m) => m.sid)).length, 'supplier')}`)}
         ${kpi('Stock value', eK(d.matValue ?? sumBy(all, (m) => m.value)), 'at unit cost')}
         ${kpi('Low or out', d.lowMaterials ?? lowOut.length, lowOut.length ? esc(lowOut.slice(0, 2).map((m) => m.name.split(' - ')[0]).join(', ')) : 'all in stock', lowOut.length ? 'warnv' : '')}
@@ -2373,7 +2374,7 @@
             ${list.map((p) => `<tr><td class="num nowrap">${fmtDate(p.date)}</td><td class="num">${esc(p.id)}</td><td>${esc(O.supName.get(p.sid) || p.sid)}</td><td>${esc(p.name || p.mid)}${p.notes ? `<div class="small muted">${esc(p.notes)}</div>` : ''}</td><td class="r num">${n0(p.qty)}</td><td class="r num">${eM(p.price, 2)}</td><td>${oPill(p.pay)}</td><td class="r num">${eM(p.total, 2)}</td><td class="r act">${editBtn('Purchases', p.row)}</td></tr>`).join('')}
           </tbody><tfoot><tr><td colspan="7"><b>Total shown</b></td><td class="r num"><b>${eM(sumBy(list, (p) => p.total), 2)}</b></td><td></td></tr></tfoot></table></div>` : all.length ? noMatch(sc) : `<div class="muted small">${esc(O.T.Purchases?.note || 'No purchases yet.')}</div>`}</div>`;
     }
-    return opsHead(b, 'Money', 'Dashboard', '', 'Totals are the sheet\'s own Dashboard and Monthly figures') + `<div class="grid kpis">
+    return opsHead(b, '', 'Dashboard', '') + `<div class="grid kpis">
         ${kpi('Money out', eK(d.out), 'purchases + expenses paid')}
         ${kpi('Material purchases', eK(d.purchases), 'fabric, accessories, packaging')}
         ${kpi('Expenses paid', eK(d.expenses), 'including production costs')}
@@ -2390,14 +2391,14 @@
     const sc = 'osp', f = wfOf(sc), fl = new Map(factoryLoad(O).map((x) => [x.fid, x]));
     const bought = groupBy(O.purchases, (p) => p.sid), mats = groupBy(O.materials, (m) => m.sid);
     const sups = O.suppliers.filter((s) => (!f.type || s.type === f.type) && (!f.loc || s.loc === f.loc) && (!f.used || (f.used === 'yes') === !!bought[s.id]) && wq(sc, s.id, s.name, s.type, s.note, s.loc, s.phone));
-    return opsHead(b, 'Factories', 'Factories', addBtn('Factories', 'Factory'), 'Who makes the products, and what is on order with each') + `
+    return opsHead(b, 'Factories', 'Factories', addBtn('Factories', 'Factory')) + `
       ${O.factories.length ? `<div class="cgrid">${O.factories.map((x) => { const L = fl.get(x.id); return `<div class="card mcard fac-card">
         <div class="flex"><span class="avatar" style="width:34px;height:34px">${initials(x.name)}</span><div class="grow"><div class="mtitle">${esc(x.name)}</div><div class="small muted">${esc([x.loc, x.type].filter(Boolean).join(' · '))}</div></div><span class="mtag">${esc(x.id)}</span>${editBtn('Factories', x.row)}</div>
         <div class="small">${esc(x.contact || '')}${x.contact && x.phone ? ' · ' : ''}${tel(x.phone)}</div>
         ${x.notes ? `<div class="mdesc">${esc(x.notes)}</div>` : ''}
         ${L ? `<div class="flex small"><span class="pill">${plural(L.orders, 'order')}</span><span class="pill">${n0(L.done)} / ${n0(L.qty)} units</span>${L.late ? `<span class="pill bad">${L.late} overdue</span>` : ''}${L.value ? `<span class="pill">${eK(L.value)} open</span>` : ''}</div>` : '<div class="small muted">No production orders.</div>'}
       </div>`; }).join('')}</div>` : `<div class="empty"><strong>No factories yet</strong>${esc(O.T.Factories?.note || '')}</div>`}
-      ${opsHead(b, 'Suppliers', 'Suppliers', addBtn('Suppliers', 'Supplier'), 'Fabric, accessories and packaging · with what was bought from each').replace('section-head ops-head', 'section-head ops-head mt')}
+      ${opsHead(b, 'Suppliers', 'Suppliers', addBtn('Suppliers', 'Supplier')).replace('section-head ops-head', 'section-head ops-head mt')}
       <div class="card">${O.suppliers.length ? filterBar(sc, [['type', 'Any material type', uniqOf(O.suppliers.map((s) => s.type))], ['loc', 'Any location', uniqOf(O.suppliers.map((s) => s.loc))], ['used', 'Bought from or not', [['yes', 'Bought from'], ['no', 'Not yet']]]], sups.length, O.suppliers.length, 'Search suppliers, notes, phones…') : ''}
         ${sups.length ? `<div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Supplier</th><th>Type</th><th>Phone</th><th>Location</th><th>Notes</th><th class="r">Materials</th><th class="r">Bought</th><th></th></tr></thead><tbody>
           ${sups.map((s) => `<tr><td><b>${esc(s.name)}</b><div class="small muted">${esc(s.id)}</div></td><td>${esc(s.type)}</td><td class="nowrap">${tel(s.phone)}</td><td>${esc(s.loc)}</td><td class="small note">${esc(s.note)}</td>
@@ -3021,6 +3022,14 @@
       let ctl;
       if (fd.type === 'textarea') ctl = `<textarea class="input${fd.tall ? ' tall' : ''}" name="${fd.k}">${esc(val)}</textarea>`;
       else if (fd.type === 'select') ctl = `<select class="input" name="${fd.k}">${fd.options.map(([o, l]) => `<option value="${esc(o)}" ${String(val) === String(o) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+      else if (fd.type === 'logo') {
+        const u = safeLogo(val), tile = /^#[0-9a-f]{3,8}$/i.test(v.wb || '') ? v.wb : '#fff';
+        ctl = `<div class="logo-field"><span class="logo-prev" style="background:${tile}">${u ? `<img src="${u}" alt="">` : '<span class="muted small">No logo</span>'}</span>
+          <input type="hidden" name="${fd.k}" value="${esc(u)}">
+          <div class="logo-tools"><label class="btn sm">${ic('plus')} Upload<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" data-logo-file hidden></label>
+            <label class="small logo-key"><input type="checkbox" data-logo-key checked> Make a white background transparent</label>
+            <button type="button" class="btn sm ghost" data-logo-remove ${u ? '' : 'hidden'}>${ic('trash')} Remove</button></div></div>`;
+      }
       else if (fd.type === 'multi') ctl = fd.options.length ? `<div class="multi">${fd.options.map(([o, l]) => `<label><input type="checkbox" name="${fd.k}" value="${esc(o)}" ${(val || []).includes(o) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>` : `<div class="small muted">${esc(fd.empty || 'No other actions in this business yet.')}</div>`;
       else ctl = `<input class="input" name="${fd.k}" type="${fd.type || 'text'}" value="${esc(val)}" ${fd.type === 'number' ? 'step="any"' : ''} ${fd.list ? `list="dl-${fd.k}"` : ''} autocomplete="off">${fd.list ? `<datalist id="dl-${fd.k}">${fd.list.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}`;
       return `<div class="field ${fd.full ? 'full' : ''}"><label>${esc(fd.label)}${fd.req ? ' *' : ''}</label>${ctl}${fd.help ? `<div class="help">${esc(fd.help)}</div>` : ''}</div>`;
@@ -3035,6 +3044,17 @@
     </form></div>`;
     const form = $('#modal-form');
     setTimeout(() => form.querySelector('input:not([type=checkbox]),textarea,select')?.focus(), 20);
+    const lf = form.querySelector('[data-logo-file]');
+    if (lf) {
+      const hid = form.elements.logo, prev = form.querySelector('.logo-prev'), rm = form.querySelector('[data-logo-remove]');
+      const show = (u) => { hid.value = u; prev.innerHTML = u ? `<img src="${u}" alt="">` : '<span class="muted small">No logo</span>'; rm.hidden = !u; };
+      lf.addEventListener('change', async () => {
+        const f = lf.files[0]; lf.value = ''; if (!f) return;
+        try { show(await logoData(f, form.querySelector('[data-logo-key]').checked)); } catch (e) { toast(e.message, true); }
+      });
+      rm.addEventListener('click', () => show(''));
+      form.elements.wb?.addEventListener('input', (e) => { if (/^#[0-9a-f]{3,8}$/i.test(e.target.value.trim())) prev.style.background = e.target.value.trim(); });
+    }
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const data = {};
@@ -3048,6 +3068,33 @@
       saveForm(type, item, biz, data);
       closeModal();
     });
+  }
+
+  /**
+   * An uploaded logo as a data URL: an SVG as it is; a picture scaled to at most 256 px and, if asked, with its
+   * white made transparent (inside letters too); near-white edge pixels keep their colour, partly transparent,
+   * so outlines stay smooth.
+   */
+  async function logoData(file, keyWhite) {
+    if (!/^image\/(png|jpeg|webp|svg\+xml)$/.test(file.type)) throw new Error('Use a PNG, JPG, WebP or SVG image.');
+    if (file.size > 2e6) throw new Error('That image is over 2 MB: use a smaller one.');
+    const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error('Could not read the file.')); r.readAsDataURL(file); });
+    if (file.type === 'image/svg+xml') { if (url.length > 400000 || !safeLogo(url)) throw new Error('That SVG cannot be used as a logo.'); return url; }
+    const im = new Image(); im.src = url; await im.decode();
+    const k = Math.min(1, 256 / Math.max(im.naturalWidth, im.naturalHeight)), w = Math.max(1, Math.round(im.naturalWidth * k)), h = Math.max(1, Math.round(im.naturalHeight * k));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(im, 0, 0, w, h);
+    if (keyWhite) {
+      const img = x.getImageData(0, 0, w, h), d = img.data, LO = 200, HI = 245;
+      for (let o = 0; o < d.length; o += 4) {
+        const m = Math.min(d[o], d[o + 1], d[o + 2]); if (m < LO) continue;
+        const a = m >= HI ? 0 : (HI - m) / (HI - LO);
+        if (a > 0) for (let ch = 0; ch < 3; ch++) d[o + ch] = clamp(Math.round((d[o + ch] - 255 * (1 - a)) / a), 0, 255); // the colour without the white mixed in
+        d[o + 3] = Math.round(d[o + 3] * a);
+      }
+      x.putImageData(img, 0, 0);
+    }
+    return c.toDataURL('image/png');
   }
 
   function defaultsFor(type, biz) {
