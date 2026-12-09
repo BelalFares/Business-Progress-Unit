@@ -28,6 +28,8 @@
     trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
     check: '<path d="M5 12l5 5 9-10"/>',
     lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+    eyeoff: '<path d="M3 3l18 18M10.6 6.1A9.6 9.6 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3.1 3.8M6.5 7.6C4 9.4 2.5 12 2.5 12S6 18 12 18c1.7 0 3.2-.4 4.5-1.1M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
     play: '<path d="M7 5l12 7-12 7z"/>',
     stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -86,7 +88,7 @@
   DARK_MQ.addEventListener('change', () => { if (themePref() === 'system') { applyTheme(); if (!document.body.classList.contains('signed-out')) render(); } });
   applyTheme();
   const UI = { pinned: localStorage.getItem(KEY + '.pin') === '1', tab: localStorage.getItem(KEY + '.tab') || 'job', sub: {}, filter: { owner: '', milestone: '' }, fin: { biz: '', type: '', month: '' },
-    finSub: localStorage.getItem(KEY + '.finSub') || 'dashboard', finPeriod: '', ftx: { q: '', scope: '', type: '', source: '', category: '', sub: '' }, subsAll: false };
+    finSub: localStorage.getItem(KEY + '.finSub') || 'dashboard', priv: localStorage.getItem(KEY + '.private') === '1', peek: false, finPeriod: '', ftx: { q: '', scope: '', type: '', source: '', category: '', sub: '' }, subsAll: false };
 
   function load() {
     try { const raw = localStorage.getItem(KEY); if (raw) return migrate(JSON.parse(raw)); } catch (e) { console.error(e); }
@@ -404,11 +406,14 @@
   }
   const healthLabel = (h) => h >= 75 ? ['good', 'On track'] : h >= 50 ? ['warn', 'Needs attention'] : ['bad', 'At risk'];
 
+  /* ---------------- privacy: money figures are masked where they are formatted ---------------- */
+  const PV = '•••••';
+  const masked = () => UI.priv && !UI.peek;
   /* ---------------- money ---------------- */
   const toBase = (amt, cur) => (+amt || 0) * (S.settings.fx[cur] || 1) / (S.settings.fx[S.settings.baseCurrency] || 1);
   const money = (v, cur = S.settings.baseCurrency, compact) => {
     const n = Math.abs(v) >= 1e6 && compact ? (v / 1e6).toFixed(2).replace(/\.?0+$/, '') + 'M' : Math.abs(v) >= 1e4 && compact ? (v / 1e3).toFixed(1).replace(/\.0$/, '') + 'K' : Math.round(v).toLocaleString('en-US');
-    return `${n} ${cur}`;
+    return masked() ? `${PV} ${cur}` : `${n} ${cur}`;
   };
   function spentOn(biz) { return S.txns.filter((t) => t.biz === biz && t.type !== 'income').reduce((s, t) => s + toBase(t.amount, t.currency), 0); }
 
@@ -669,6 +674,7 @@
         <button class="btn round ${tm.running ? '' : 'primary'}" data-act="timer" aria-label="${tm.running ? 'Stop' : 'Start'} timer">${ic(tm.running ? 'stop' : 'play')}</button>
       </div>
       ${syncBadge()}
+      <button class="btn round ghost pv-btn ${UI.priv ? 'on' : ''}" id="pv-btn" aria-pressed="${UI.priv}" title="${UI.priv ? 'Private mode is on: amounts are hidden. Click to show them, or press and hold to peek' : 'Hide amounts (H)'}" aria-label="${UI.priv ? 'Show amounts' : 'Hide amounts'}">${ic(UI.priv ? 'eyeoff' : 'eye')}${UI.priv ? '<span class="pv-label">Private</span>' : ''}</button>
       ${(() => { const p = themePref(), i = THEMES.findIndex(([k]) => k === p), nx = THEMES[(i + 1) % 3]; return `<button class="btn round ghost" data-act="theme" title="Theme: ${THEMES[i][1]} · click for ${nx[1]}" aria-label="Theme: ${THEMES[i][1]}. Switch to ${nx[1]}">${ic(THEMES[i][2])}</button>`; })()}`;
   }
   function clockText() {
@@ -692,6 +698,7 @@
     el.style.setProperty('--biz', w ? 'var(--wbiz)' : bizColor(UI.tab));
     applyWorld();
     if (UI.lastTab !== UI.tab) { $('.hero.wh', el)?.classList.add('enter'); UI.lastTab = UI.tab; }
+    if (masked()) dressMasks(el);
     bindDnD();
   }
 
@@ -1914,10 +1921,11 @@
      Every number here is one the workbook computes (Dashboard, Monthly, Wealth) or holds (Transactions,
      Budget, Reference). Status labels, thresholds and bar colours follow the workbook's own rules. */
   const FE = window.FinEngine;
-  const sar = (v, dec = 0) => `${(+v || 0).toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })} SAR`;
+  const sar = (v, dec = 0) => `${masked() ? PV : (+v || 0).toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })} SAR`;
   const sar2 = (v) => sar(v, 2);
-  const num0 = (v) => (+v || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
-  const num2 = (v) => (+v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const num0 = (v) => (masked() ? PV : (+v || 0).toLocaleString('en-US', { maximumFractionDigits: 0 }));
+  const num2 = (v) => (masked() ? PV : (+v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const axK = (v, s) => (masked() && v ? '•••' : s); // chart axis amounts
   const pctf = (v) => `${Math.round((v || 0) * 100)}%`;
   const fdt = (s, o = { day: 'numeric', month: 'short' }) => (s ? new Date(s + 'T12:00:00').toLocaleDateString('en-GB', o) : '—');
   const fdtY = (s) => fdt(s, { day: 'numeric', month: 'short', year: 'numeric' });
@@ -2079,7 +2087,7 @@
     return `<div class="card-head"><h3>Spending per day</h3>
         <div class="legend"><span><i style="background:var(--accent)"></i>Spent</span><span><i class="dash"></i>Even budget ${sar(even)}/day</span>${F.elapsed ? `<span><i class="dash avg"></i>Average ${sar(F.avg)}/day</span>` : ''}${F.top ? `<span class="muted">Highest: ${fdt(F.top.day)} · ${sar2(F.top.spent)}</span>` : ''}</div></div>
       <div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Spending per day this budget month">
-      ${[0, max / 2, max].map((v) => `<line class="gridline" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-text" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v >= 1000 ? (v / 1000).toFixed(v % 1000 ? 1 : 0) + 'K' : Math.round(v)}</text>`).join('')}
+      ${[0, max / 2, max].map((v) => `<line class="gridline" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-text" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${axK(v, v >= 1000 ? (v / 1000).toFixed(v % 1000 ? 1 : 0) + 'K' : Math.round(v))}</text>`).join('')}
       ${F.days.map((d, i) => {
         const h = d.spent > 0 ? Math.max(2, y(0) - y(d.spent)) : 0, x = L + i * bw + bw * 0.18, w = Math.max(2, bw * 0.64);
         return `${h ? `<path d="M${x},${y(0)}v${-(h - 4)}q0,-4 4,-4h${w - 8}q4,0 4,4v${h - 4}z" fill="var(--accent)"/>` : ''}
@@ -2230,7 +2238,7 @@
     const plan = rows.map((r, i) => [i, r.planCum]);
     const act = rows.map((r, i) => [i, r.actualCum]).filter((p) => p[1] != null);
     return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative SAR plan against actual">
-      ${[0, max / 2, max].map((v) => `<line class="gridline" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-text" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v ? Math.round(v / 1000) + 'K' : '0'}</text>`).join('')}
+      ${[0, max / 2, max].map((v) => `<line class="gridline" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-text" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${axK(v, v ? Math.round(v / 1000) + 'K' : '0')}</text>`).join('')}
       ${rows.map((r, i) => `<text class="axis-text" x="${x(i)}" y="${H - 5}" text-anchor="middle">${fdt(r.start)}</text>`).join('')}
       <path d="${path(plan)}" stroke="var(--s2)" stroke-width="2" fill="none"/>
       ${plan.map((p) => `<circle cx="${x(p[0])}" cy="${y(p[1])}" r="4" fill="var(--s2)" stroke="var(--surface-1)" stroke-width="2"/>`).join('')}
@@ -2298,7 +2306,7 @@
   /* ---------- Reference + Budget sheets ---------- */
   function finReference() {
     const f = S.fin;
-    const val = (x) => (x.kind === 'date' ? fdtY(x.value) : x.kind === 'pct' ? `${(x.value * 100).toFixed(1)}%` : x.kind === 'number' ? (+x.value).toLocaleString('en-US', { maximumFractionDigits: 2 }) : esc(x.value));
+    const val = (x) => (x.kind === 'date' ? fdtY(x.value) : x.kind === 'pct' ? `${(x.value * 100).toFixed(1)}%` : x.kind === 'number' ? (masked() ? PV : (+x.value).toLocaleString('en-US', { maximumFractionDigits: 2 })) : esc(x.value));
     const secs = (f.reference || []).filter((s) => s.rows.length);
     const refCards = secs.length ? secs.map((s) => `<div class="card">
         <div class="card-head"><h3>${esc(s.title && !/^reference/i.test(s.title) ? s.title : 'Rates & settings')}</h3></div>
@@ -2615,6 +2623,56 @@
       });
     });
   }
+
+  /* ---------------- private mode ----------------
+     H (or the eye in the top bar) hides every amount; press and hold the eye to peek. */
+  function dressMasks(root) {
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.nodeValue.includes(PV) && !n.parentElement.closest('svg') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT) });
+    const hits = []; while (tw.nextNode()) hits.push(tw.currentNode);
+    hits.forEach((n) => {
+      const frag = document.createDocumentFragment();
+      n.nodeValue.split(PV).forEach((part, i, all) => {
+        if (i < all.length - 1) part = part.replace(/[+−-]\s*$/, ''); // a sign would tell gain from loss
+        if (i) { const m = document.createElement('span'); m.className = 'pv-mask'; m.textContent = PV; m.setAttribute('aria-label', 'hidden amount'); frag.append(m); }
+        if (part) frag.append(part);
+      });
+      n.replaceWith(frag);
+    });
+  }
+  function setPrivate(on) {
+    if (UI.priv === on) return;
+    UI.priv = on; UI.peek = false;
+    localStorage.setItem(KEY + '.private', on ? '1' : '0');
+    const main = $('.main'), sweep = document.createElement('div');
+    sweep.className = `pv-sweep ${on ? 'close' : 'open'}`; main?.appendChild(sweep);
+    sweep.innerHTML = `<span class="pv-seal">${ic(on ? 'eyeoff' : 'eye')}</span>`;
+    setTimeout(() => { render(); $('.app').classList.toggle('private', on); }, 300);
+    setTimeout(() => sweep.remove(), 900);
+    toast(on ? 'Private mode on: amounts hidden' : 'Amounts visible');
+  }
+  function setPeek(on) { if (!UI.priv || UI.peek === on) return; UI.peek = on; $('.app').classList.toggle('peeking', on); renderContent(); }
+  (() => {
+    let hold = 0, peeked = false;
+    const end = () => { clearTimeout(hold); hold = 0; if (UI.peek) setPeek(false); };
+    document.addEventListener('pointerdown', (e) => {
+      if (!e.target.closest?.('#pv-btn') || !UI.priv) return;
+      peeked = false; hold = setTimeout(() => { peeked = true; setPeek(true); }, 350);
+    });
+    ['pointerup', 'pointercancel'].forEach((t) => document.addEventListener(t, end));
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest?.('#pv-btn')) return;
+      if (peeked) { peeked = false; return; }
+      setPrivate(!UI.priv);
+    });
+    document.addEventListener('keydown', (e) => {
+      if ((e.key !== 'h' && e.key !== 'H') || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      if (e.target.closest?.('input, textarea, select, [contenteditable]') || document.body.classList.contains('signed-out')) return;
+      e.preventDefault(); setPrivate(!UI.priv);
+    });
+    // leaving the page with amounts showing? they are hidden again by the time you come back
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && UI.peek) setPeek(false); });
+    $('.app').classList.toggle('private', UI.priv);
+  })();
 
   /* tooltip — any element with data-tt */
   const tip = $('#tooltip');

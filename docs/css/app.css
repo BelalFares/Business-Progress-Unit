@@ -594,7 +594,7 @@ td.pos, b.pos, .krow.pos b { color: var(--good); }
 .donut svg path:hover { opacity: .85; }
 .donut-c { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
 .donut-c b { font-size: 18px; letter-spacing: -.3px; }
-.donut-c span { font-size: 11px; color: var(--text-muted); }
+.donut-c > span { font-size: 11px; color: var(--text-muted); }
 .donut-legend { flex: 1; min-width: 0; display: grid; gap: 5px; font-size: 12.5px; }
 .donut-legend div { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto 38px; gap: 8px; align-items: center; }
 .donut-legend i { width: 10px; height: 10px; border-radius: 3px; }
@@ -661,7 +661,7 @@ td.pos, b.pos, .krow.pos b { color: var(--good); }
 .legend i.dash.avg { border-top-color: var(--s2); border-top-style: dotted; }
 .tx-facts { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; margin-bottom: 10px; }
 .tx-facts > div { background: var(--surface-2); padding: 7px 10px; display: grid; min-width: 0; }
-.tx-facts span { font-size: 11px; color: var(--text-muted); }
+.tx-facts > div > span { font-size: 11px; color: var(--text-muted); }
 .tx-facts b { font-size: 15px; }
 .tx-facts em { font-style: normal; font-size: 11px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tx-card .tx-tools { order: -1; margin-bottom: 10px; }
@@ -1415,7 +1415,7 @@ h4.grp span { display: inline-grid; place-items: center; min-width: 18px; height
 .fin-wh .wh-logo svg { width: 30px; height: 30px; stroke-width: 2; }
 .fin-statement { grid-area: stat; position: relative; z-index: 1; display: grid; grid-template-columns: repeat(4, minmax(0, auto)) minmax(220px, 1fr); gap: 10px 34px; align-items: end;
   padding: 14px 0 2px; border-top: 1px solid color-mix(in srgb, var(--wink) 18%, transparent); }
-.fs-item span { display: block; font-size: 10.5px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: color-mix(in srgb, var(--wink) 72%, transparent); }
+.fs-item > span { display: block; font-size: 10.5px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: color-mix(in srgb, var(--wink) 72%, transparent); }
 .fs-item b { display: block; margin-top: 3px; font-size: 22px; font-weight: 700; letter-spacing: -.4px; color: #fff; white-space: nowrap; }
 .fs-item:first-child b { background: linear-gradient(180deg, #fff 10%, var(--wink) 120%); -webkit-background-clip: text; background-clip: text; color: transparent; font-size: 26px; }
 .fs-item b.neg { color: #ff9a9a; }
@@ -1470,3 +1470,38 @@ h4.grp span { display: inline-grid; place-items: center; min-width: 18px; height
 .fin-wh .wh-art { inset: 0 240px auto 36%; height: 112px; }
 .fin-statement { background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--wa) 40%, transparent)); }
 @media (max-width: 900px) { .fin-wh .wh-art { inset: 0 0 auto 40%; height: 96px; } }
+
+/* ================= private mode: amounts hidden from anyone beside you ================= */
+.pv-mask { display: inline; letter-spacing: .14em; font-weight: 700; color: transparent !important; -webkit-text-fill-color: transparent;
+  background: linear-gradient(100deg, var(--text-muted) 38%, var(--accent) 50%, var(--text-muted) 62%) 0 0 / 300% 100%;
+  -webkit-background-clip: text; background-clip: text; animation: pvShimmer 3.6s linear infinite; user-select: none; }
+.hero .pv-mask, .fin-statement .pv-mask { background-image: linear-gradient(100deg, rgba(255,255,255,.55) 38%, var(--wink, #fff) 50%, rgba(255,255,255,.55) 62%); }
+@keyframes pvShimmer { from { background-position: 100% 0; } to { background-position: -200% 0; } }
+.app.private .content svg .axis-text { letter-spacing: .1em; }
+
+/* the eye in the top bar; when on, a glowing "Private" pill */
+.pv-btn.on { width: auto; padding: 0 12px 0 10px; gap: 6px; border-radius: 99px; color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), 0 0 18px -4px color-mix(in srgb, var(--accent) 55%, transparent); }
+.pv-label { font-size: 12px; font-weight: 700; letter-spacing: .02em; }
+.app.peeking .pv-btn.on { background: var(--accent); color: #fff; }
+.app.peeking .content { outline: 2px dashed color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: -6px; }
+@media (max-width: 560px) { .pv-label { display: none; } .pv-btn.on { padding: 0; width: 36px; justify-content: center; } }
+
+/* switching: a frosted curtain sweeps across, the amounts change behind it */
+.pv-sweep { position: absolute; inset: 0; z-index: 6; pointer-events: none; display: grid; place-items: center;
+  backdrop-filter: blur(20px) saturate(1.3); -webkit-backdrop-filter: blur(20px) saturate(1.3);
+  background: color-mix(in srgb, var(--surface-1) 35%, transparent); animation: pvCover .9s cubic-bezier(.65,0,.35,1) forwards; }
+.pv-sweep::after { content: ""; position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent);
+  box-shadow: 0 0 26px 7px color-mix(in srgb, var(--accent) 55%, transparent); animation: pvEdge .9s cubic-bezier(.65,0,.35,1) forwards; }
+.pv-seal { width: 76px; height: 76px; border-radius: 50%; display: grid; place-items: center; color: #fff;
+  background: radial-gradient(circle at 30% 25%, color-mix(in srgb, var(--accent) 70%, white), var(--accent)); box-shadow: 0 18px 50px -12px color-mix(in srgb, var(--accent) 80%, transparent);
+  animation: pvSeal .9s cubic-bezier(.2,.9,.3,1.2) forwards; }
+.pv-seal svg { width: 34px; height: 34px; stroke-width: 2; }
+@keyframes pvCover { 0% { clip-path: inset(0 100% 0 0); } 33%, 48% { clip-path: inset(0 0 0 0); } 100% { clip-path: inset(0 0 0 100%); } }
+@keyframes pvEdge { 0% { left: 0; opacity: 1; } 33% { left: 100%; opacity: 1; } 34%, 47% { opacity: 0; } 48% { left: 0; opacity: 1; } 100% { left: 100%; opacity: 1; } }
+@keyframes pvSeal { 0% { transform: scale(.4); opacity: 0; } 30% { transform: scale(1.06); opacity: 1; } 55% { transform: scale(1); opacity: 1; } 100% { transform: scale(.85); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pv-mask { animation: none; } .pv-sweep { animation-duration: .01s; } .pv-sweep::after, .pv-seal { display: none; } }
+/* no green or red either: the colour would tell whether a balance is up or down */
+.app.private:not(.peeking) .content :is(.neg, .pos, .kpi.neg .value, .kpi.pos .value, .big.neg, .big.pos, .krow.pos b, .krow.neg b, td.pos, td.neg, b.pos, b.neg) { color: inherit; }
+.app.private:not(.peeking) .content .kpi :is(.neg, .pos) .value, .app.private:not(.peeking) .content .kpi.pos .value, .app.private:not(.peeking) .content .kpi.neg .value { color: var(--text-primary); }
+.fs-item b { white-space: nowrap; }
