@@ -13,7 +13,8 @@ Browser (GitHub Pages)  →  Apps Script connector  →  Google Drive
 - **Finance is read-only.** No code path writes to Fin Tracking, and the business-sheet writer refuses it by ID. The connector writes only to its own sheet and to a business sheet linked on a business (`store`).
 
 ## Tabs
-- **Business tabs**: Overview, Milestones, Actions (Kanban with dependencies), Decisions, Daily log, Dependencies & risks, Team.
+- **Business tabs**: Overview, Milestones, Actions (Kanban with dependencies), Decisions, Daily log, Dependencies & risks, Team. With a **business sheet** linked (`store`), that sheet is the master copy and every change is written back to it. When a newly linked business sheet is still empty (headers only), the records the business already has are written into it instead of being cleared; this happens only on the first read of that link.
+- **Operations sheet** (`ops`, on a venture): a workbook with Dashboard, Monthly, Sales, Products, Production, Warehouse, Materials, Purchases, Expenses, Suppliers and Factories tabs, read live and never written. It adds Overview (what needs attention, with one click to track it as an action), Sales, Products, Production, Materials, Money and Partners before the business tabs. Tabs, headers and Dashboard labels are found by name. Totals are the workbook's own; the app adds only counts and plain sums.
 - **Job tab** (a business of kind `job`): a monitoring Overview, Meetings (minutes with date, time, attendees, and linked actions, decisions and questions), Actions, Decisions, Questions, People & access (an onboarding tracker per team member), Knowledge, Data & models (the linked plan sheet, read live and read-only) and Log. With a **monitoring sheet** linked, that sheet is the master copy: the tab is filled from it (one tab per section, one row per record, linked by IDs), is read-only in the app, and shows a sheet check for rows it cannot link.
 - **Financial Manager**: Dashboard (budget by category, spending per day, accounts, subcategories), Transactions, Savings plan, Wealth & Zakat, Reference.
 
@@ -33,7 +34,7 @@ Sheets and columns are found by their header names and labels, not fixed cells, 
 | `bootstrap` | Returns `{ me, state, rev, fin, engine }` |
 | `sync` `{ rev, finRev }` | Returns business `state` only if it changed, and `fin` only if Fin Tracking changed (`{ unchanged: true }` otherwise) |
 | `fin` | Re-reads Fin Tracking: `{ data, stats, rev, readAt }` |
-| `plan` `{ biz, which }` | Reads every tab of a sheet linked to that business, using only the link saved in State: `which: 'sheet'` (plan sheet, text as displayed), `'monitor'` (monitoring sheet, raw values) or `'store'` (business sheet, raw values). Returns `{ linked, name, url, readAt, sheets }` |
+| `plan` `{ biz, which }` | Reads every tab of a sheet linked to that business, using only the link saved in State: `which: 'sheet'` (plan sheet, text as displayed), `'monitor'` (monitoring sheet, raw values), `'store'` (business sheet, raw values) or `'ops'` (operations sheet, raw values). Returns `{ linked, name, url, readAt, sheets }` |
 | `storewrite` `{ biz, ops, kv }` | Writes the app's changes into the business sheet linked as `store` on that business: rows upserted or deleted by the ID in column A (only the app's own tabs and cells are written: columns and formulas you add are kept), and Business tab values. Refuses the Fin Tracking sheet and Command Center Data. |
 | `save` `{ rev, state }` | Saves business data, or returns `{ conflict, state, rev }` if another device saved first |
 | `signout` | Ends the session |
