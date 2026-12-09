@@ -708,6 +708,7 @@
     if (UI.lastTab !== UI.tab) { $('.hero.wh', el)?.classList.add('enter'); UI.lastTab = UI.tab; }
     if (masked()) dressMasks(el);
     bindDnD();
+    $('.app').classList.remove('still'); updateStill(); // the new hero starts in motion, unless it is out of view
   }
 
   /* ================= business worlds: each business's own palette and motif =================
@@ -777,7 +778,7 @@
       const x = 30 + i * 47, mid = 880 - i * 6 + (rnd() - 0.5) * 60, h = 20 + rnd() * 60, up = rnd() > 0.38;
       return `<g class="b-candle ${up ? 'up' : 'dn'}"><line x1="${x}" x2="${x}" y1="${Math.round(mid - h / 2 - 16)}" y2="${Math.round(mid + h / 2 + 16)}"/><rect x="${x - 9}" y="${Math.round(mid - h / 2)}" width="18" height="${Math.round(h)}" rx="2"/></g>`;
     }).join('');
-    const dust = Array.from({ length: 60 }, () => `<circle class="b-gold" cx="${Math.round(rnd() * W)}" cy="${Math.round(H + 20 + rnd() * 40)}" r="${(1.2 + rnd() * 2.4).toFixed(1)}" style="animation-duration:${(14 + rnd() * 16).toFixed(1)}s;animation-delay:-${(rnd() * 30).toFixed(1)}s"/>`).join('');
+    const dust = Array.from({ length: 60 }, () => `<circle class="b-gold" cx="${Math.round(rnd() * W)}" cy="${Math.round(rnd() * H)}" r="${(1.2 + rnd() * 2.4).toFixed(1)}" fill-opacity="${(0.25 + rnd() * 0.5).toFixed(2)}"/>`).join('');
     return `<svg class="wb-art" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
       <g class="b-grid">${grid.join('')}</g>${candles}${lines}${dust}</svg>`;
   }
@@ -795,7 +796,7 @@
       const pk = e.filter((_, i) => i % 9 === 4).slice(0, 10);
       return svg(`<g class="b-line">${e.map(([p, q]) => `<line x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}"/>`).join('')}</g>
         <g class="b-node">${n.map((p, i) => `<circle cx="${p[0]}" cy="${p[1]}" r="${i % 6 ? 2.6 : 5}" style="animation-delay:${(rnd() * 4).toFixed(2)}s"/>`).join('')}</g>
-        ${pk.map(([p, q], i) => `<circle class="b-spark" r="3.4"><animateMotion dur="${(3 + i * 0.7).toFixed(1)}s" repeatCount="indefinite" path="M${p[0]},${p[1]} L${q[0]},${q[1]}"/></circle>`).join('')}`);
+        ${pk.map(([p, q], i) => { const t = 0.3 + (i % 3) * 0.2; return `<circle class="b-spark" r="3.4" cx="${R(p[0] + (q[0] - p[0]) * t)}" cy="${R(p[1] + (q[1] - p[1]) * t)}"/>`; }).join('')}`);
     }
     if (w === 'care') {
       const hex = (cx, cy, r) => Array.from({ length: 6 }, (_, k) => { const t = Math.PI / 3 * k + Math.PI / 6; return `${R(cx + r * Math.cos(t))},${R(cy + r * Math.sin(t))}`; }).join(' ');
@@ -811,21 +812,21 @@
       const star = (x, y, k) => `<path class="b-star" style="animation-delay:${(k * 0.6).toFixed(1)}s" d="M${x},${y - 9} Q${x + 2},${y - 2} ${x + 9},${y} Q${x + 2},${y + 2} ${x},${y + 9} Q${x - 2},${y + 2} ${x - 9},${y} Q${x - 2},${y - 2} ${x},${y - 9}Z"/>`;
       const clouds = Array.from({ length: 9 }, (_, k) => cloud(R(rnd() * W), R(rnd() * H), (1.2 + rnd() * 1.6).toFixed(2), k)).join('');
       const stars = Array.from({ length: 16 }, (_, k) => star(R(rnd() * W), R(rnd() * H), k)).join('');
-      const snow = Array.from({ length: 80 }, () => `<circle class="b-snow" cx="${R(rnd() * W)}" cy="${R(-30 - rnd() * 60)}" r="${(1.8 + rnd() * 3).toFixed(1)}" style="animation-duration:${(12 + rnd() * 14).toFixed(1)}s;animation-delay:-${(rnd() * 26).toFixed(1)}s"/>`).join('');
+      const snow = Array.from({ length: 80 }, () => `<circle class="b-snow" cx="${R(rnd() * W)}" cy="${R(rnd() * H)}" r="${(1.8 + rnd() * 3).toFixed(1)}" fill-opacity="${(0.35 + rnd() * 0.5).toFixed(2)}"/>`).join('');
       return svg(`${clouds}
         <path class="b-stitch" d="M-50,820 C300,640 620,900 980,700 S1460,560 1700,640"/><path class="b-stitch" d="M-50,240 C260,320 520,140 860,220 S1380,330 1700,180"/>
         ${stars}${snow}`);
     }
     if (w === 'commerce') {
       const dots = []; for (let x = 20; x < W; x += 40) for (let y = 20; y < H; y += 40) if (rnd() > 0.55) dots.push(`<circle cx="${x}" cy="${y}" r="1.4"/>`);
-      const routes = Array.from({ length: 6 }, () => { const a = [R(rnd() * W), R(rnd() * H)], b = [R(rnd() * W), R(rnd() * H)]; const c = [R((a[0] + b[0]) / 2 + (rnd() - 0.5) * 500), R(Math.min(a[1], b[1]) - 160 - rnd() * 200)]; return { a, b, d: `M${a[0]},${a[1]} Q${c[0]},${c[1]} ${b[0]},${b[1]}` }; });
+      const routes = Array.from({ length: 6 }, () => { const a = [R(rnd() * W), R(rnd() * H)], b = [R(rnd() * W), R(rnd() * H)]; const c = [R((a[0] + b[0]) / 2 + (rnd() - 0.5) * 500), R(Math.min(a[1], b[1]) - 160 - rnd() * 200)]; return { a, b, c, d: `M${a[0]},${a[1]} Q${c[0]},${c[1]} ${b[0]},${b[1]}` }; });
       const pin = ([x, y]) => `<path class="b-pin" d="M${x},${y} c-8,-11 -13,-17 -13,-24 a13,13 0 1 1 26,0 c0,7 -5,13 -13,24z"/>`;
       const box = (x, y, s, k) => `<g class="b-box" style="animation-delay:-${k}s" transform="translate(${x} ${y}) scale(${s})"><polygon class="t" points="0,-14 26,-1 0,12 -26,-1"/><polygon class="l" points="-26,-1 0,12 0,40 -26,27"/><polygon class="r" points="0,12 26,-1 26,27 0,40"/></g>`;
       return svg(`<g class="b-dots">${dots.join('')}</g>
         ${routes.map((r) => `<path class="b-route" d="${r.d}"/>`).join('')}
         ${routes.map((r) => pin(r.a) + pin(r.b)).join('')}
         ${Array.from({ length: 7 }, (_, k) => box(R(rnd() * W), R(rnd() * H), (1.2 + rnd()).toFixed(2), k)).join('')}
-        ${routes.map((r, i) => `<circle class="b-courier" r="5"><animateMotion dur="${(7 + i * 1.3).toFixed(1)}s" repeatCount="indefinite" path="${r.d}"/></circle>`).join('')}`);
+        ${routes.map((r) => `<circle class="b-courier" r="5" cx="${R((r.a[0] + 2 * r.c[0] + r.b[0]) / 4)}" cy="${R((r.a[1] + 2 * r.c[1] + r.b[1]) / 4)}"/>`).join('')}`);
     }
     if (w === 'data') {
       const stars = Array.from({ length: 160 }, () => `<circle class="b-dust" cx="${R(rnd() * W)}" cy="${R(rnd() * H)}" r="${(0.6 + rnd() * 1.8).toFixed(1)}" style="animation-delay:${(rnd() * 5).toFixed(1)}s"/>`).join('');
@@ -850,7 +851,7 @@
     const key = w ? `${w.w}|${w.a}|${w.ink}` : '';
     if (bg.dataset.key === key) return;
     bg.dataset.key = key;
-    $$('.wb-layer', bg).forEach((old) => { old.classList.remove('on'); setTimeout(() => old.remove(), 800); });
+    $$('.wb-layer', bg).forEach((old) => { old.classList.remove('on'); setTimeout(() => old.remove(), 300); });
     if (!w) return;
     const layer = document.createElement('div');
     layer.className = `wb-layer wb-${w.w || 'plain'}`;
@@ -858,7 +859,7 @@
     bg.appendChild(layer);
     requestAnimationFrame(() => requestAnimationFrame(() => layer.classList.add('on')));
   }
-  // a soft light follows the pointer across the backdrop and the card under it
+  // a soft light follows the pointer across the backdrop (a layer that is moved, never repainted)
   (() => {
     let raf = 0, ev = null;
     document.addEventListener('pointermove', (e) => {
@@ -866,11 +867,23 @@
       raf = requestAnimationFrame(() => {
         raf = 0; const app = $('.app'); if (!app || !app.dataset.world || !ev) return;
         const bg = $('#world-bg'); if (bg) { const r = bg.getBoundingClientRect(); bg.style.setProperty('--mx', `${ev.clientX - r.left}px`); bg.style.setProperty('--my', `${ev.clientY - r.top}px`); }
-        const card = ev.target.closest?.('.content .card:not(.hero)');
-        if (card) { const r = card.getBoundingClientRect(); card.style.setProperty('--cx', `${ev.clientX - r.left}px`); card.style.setProperty('--cy', `${ev.clientY - r.top}px`); }
       });
     }, { passive: true });
   })();
+
+  /** the hero's motion rests while the page scrolls and while the hero is scrolled out of view */
+  let scrolling = false, scrollT = 0;
+  function updateStill() {
+    const app = $('.app'), c = $('#content'), hero = $('.hero.wh', c); if (!app) return;
+    const still = scrolling || !hero || c.scrollTop > hero.offsetTop + hero.offsetHeight;
+    if (app.classList.contains('still') === still) return;
+    app.classList.toggle('still', still);
+    $$('.wh-art svg', c).forEach((s) => (still ? s.pauseAnimations?.() : s.unpauseAnimations?.())); // SVG motion paths are not CSS animations
+  }
+  $('#content').addEventListener('scroll', () => {
+    if (!scrolling) { scrolling = true; updateStill(); }
+    clearTimeout(scrollT); scrollT = setTimeout(() => { scrolling = false; updateStill(); }, 180);
+  }, { passive: true });
 
   /** the motif drawn on the right of a business's hero (SVG, coloured with currentColor) */
   function worldArt(w) {

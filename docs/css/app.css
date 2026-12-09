@@ -1312,20 +1312,20 @@ h4.grp span { display: inline-grid; place-items: center; min-width: 18px; height
 .main { position: relative; }
 .main > .topbar, .main > .content { position: relative; z-index: 1; }
 .world-bg { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
-.wb-layer { position: absolute; inset: 0; opacity: 0; transition: opacity .8s ease; color: var(--wa); }
+.wb-layer { position: absolute; inset: 0; opacity: 0; transition: opacity .3s ease; color: var(--wa); contain: strict; }
 .wb-layer.on { opacity: 1; }
 :root[data-theme="dark"] .wb-layer { color: color-mix(in oklab, var(--wink) 70%, var(--wa)); }
 .wb-art { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .2; }
 :root[data-theme="dark"] .wb-art { opacity: .2; }
-.wb-blob { position: absolute; width: 62vmax; height: 62vmax; border-radius: 50%; filter: blur(40px); opacity: .55; animation: wbDrift 28s ease-in-out infinite alternate; }
+.wb-blob { position: absolute; width: 62vmax; height: 62vmax; border-radius: 50%; opacity: .55; }
 .wb-blob.a { left: -18vmax; top: -26vmax; background: radial-gradient(circle, color-mix(in srgb, var(--wa) 40%, transparent), transparent 68%); }
-.wb-blob.b { right: -22vmax; bottom: -30vmax; background: radial-gradient(circle, color-mix(in srgb, var(--wink) 70%, color-mix(in srgb, var(--wa) 30%, transparent)), transparent 68%); animation-duration: 34s; animation-direction: alternate-reverse; }
+.wb-blob.b { right: -22vmax; bottom: -30vmax; background: radial-gradient(circle, color-mix(in srgb, var(--wink) 70%, color-mix(in srgb, var(--wa) 30%, transparent)), transparent 68%); }
 :root[data-theme="dark"] .wb-blob.b { background: radial-gradient(circle, color-mix(in srgb, var(--wa) 30%, transparent), transparent 68%); }
-@keyframes wbDrift { to { transform: translate(6vmax, 4vmax) scale(1.08); } }
 .wb-grain { position: absolute; inset: -50%; opacity: .05; mix-blend-mode: overlay;
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
 /* the pointer's light on the backdrop */
-.world-bg::after { content: ""; position: absolute; inset: 0; background: radial-gradient(520px circle at var(--mx, 60%) var(--my, 20%), color-mix(in srgb, var(--wa) 13%, transparent), transparent 65%); transition: background .1s; }
+.world-bg::after { content: ""; position: absolute; left: -520px; top: -520px; width: 1040px; height: 1040px; border-radius: 50%; will-change: transform;
+  transform: translate3d(var(--mx, 60vw), var(--my, 20vh), 0); background: radial-gradient(closest-side, color-mix(in srgb, var(--wa) 13%, transparent), transparent 65%); }
 
 /* the page canvas: a soft field of the business's colours */
 .app[data-world] .main { background: linear-gradient(165deg, color-mix(in srgb, var(--wa) 10%, #fbfbfd) 0%, color-mix(in srgb, var(--wink) 38%, #f6f7fa) 52%, color-mix(in srgb, var(--wa) 7%, #f3f4f7) 100%); }
@@ -1336,25 +1336,19 @@ h4.grp span { display: inline-grid; place-items: center; min-width: 18px; height
 .app[data-world] .topbar { background: color-mix(in srgb, var(--surface-1) 62%, transparent); backdrop-filter: blur(18px) saturate(1.5); -webkit-backdrop-filter: blur(18px) saturate(1.5); border-bottom-color: color-mix(in srgb, var(--wa) 16%, transparent); }
 .app[data-world] .content .card:not(.hero) {
   position: relative;
-  background: color-mix(in srgb, var(--surface-1) 74%, transparent);
-  backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  background: color-mix(in srgb, var(--surface-1) 86%, transparent);
   border-color: color-mix(in srgb, var(--wa) 13%, rgba(255,255,255,.55));
   box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 12px 32px -20px color-mix(in srgb, var(--wa) 45%, transparent);
 }
 :root[data-theme="dark"] .app[data-world] .content .card:not(.hero) {
-  background: color-mix(in srgb, var(--surface-1) 58%, transparent);
+  background: color-mix(in srgb, var(--surface-1) 76%, transparent);
   border-color: color-mix(in srgb, var(--wink) 10%, rgba(255,255,255,.06));
   box-shadow: inset 0 1px 0 rgba(255,255,255,.05), 0 14px 36px -22px rgba(0,0,0,.7);
 }
-.app[data-world] .content .card:not(.hero)::after {
-  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .35s;
-  background: radial-gradient(340px circle at var(--cx, -999px) var(--cy, -999px), color-mix(in srgb, var(--wa) 11%, transparent), transparent 62%);
-}
-.app[data-world] .content .card:not(.hero):hover::after { opacity: 1; }
 .app[data-world] .content .card:not(.hero):hover { border-color: color-mix(in srgb, var(--wbiz) 34%, transparent); }
 /* the tab bar: a glass rail with the active tab filled in the business colour */
 .app[data-world] .subtabs { border: 1px solid color-mix(in srgb, var(--wa) 12%, rgba(255,255,255,.5)); border-radius: 14px; padding: 4px; gap: 2px;
-  background: color-mix(in srgb, var(--surface-1) 55%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  background: color-mix(in srgb, var(--surface-1) 80%, transparent); }
 :root[data-theme="dark"] .app[data-world] .subtabs { border-color: rgba(255,255,255,.07); }
 .app[data-world] .subtab { border-radius: 10px; padding: 7px 12px; box-shadow: none !important; transition: background .2s, color .2s; }
 .app[data-world] .subtab:hover { background: color-mix(in srgb, var(--wa) 9%, transparent); }
@@ -1402,12 +1396,15 @@ h4.grp span { display: inline-grid; place-items: center; min-width: 18px; height
 .b-const .p { stroke-dasharray: 5 8; stroke-opacity: .6; }
 .b-st { fill: currentColor; }
 .b-polaris path { fill: currentColor; } .b-polaris .halo { fill: currentColor; fill-opacity: .3; animation: wHalo 4s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.world-bg .wb-art, .world-bg .wb-art * { animation: none !important; }
 @media (prefers-reduced-motion: reduce) { .world-bg *, .hero.wh::after { animation: none !important; } }
+/* decoration rests while the page scrolls, and while the hero is out of view */
+.app.still .wh-art *, .app.still .hero.wh::after { animation-play-state: paused !important; }
 /* a more present backdrop */
 .wb-art { opacity: .28; }
 :root[data-theme="dark"] .wb-art { opacity: .38; }
 :root[data-theme="dark"] .wb-blob { opacity: .9; }
-:root[data-theme="dark"] .world-bg::after { background: radial-gradient(560px circle at var(--mx, 60%) var(--my, 20%), color-mix(in srgb, var(--wa) 22%, transparent), transparent 65%); }
+:root[data-theme="dark"] .world-bg::after { background: radial-gradient(closest-side, color-mix(in srgb, var(--wa) 22%, transparent), transparent 65%); }
 
 /* ================= Financial Manager: the wealth world (navy and champagne gold) ================= */
 .hero.fin-wh { grid-template-areas: "id actions" "stat stat" "meta meta"; }
