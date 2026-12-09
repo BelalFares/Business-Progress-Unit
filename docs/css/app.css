@@ -1158,3 +1158,148 @@ h4.grp span { display: inline-grid; place-items: center; min-width: 18px; height
 .nav-ring.over circle.fg { stroke: var(--bad); }
 .nav-item .badge-count { position: static; }
 .nav-item .nav-bar, .nav-item .nav-meta { display: none; }
+
+/* ================= business worlds: each business's own colours, everywhere on its page ================= */
+.app[data-world] { --wbiz: var(--wa); --accent: var(--wbiz); }
+:root[data-theme="dark"] .app[data-world] { --wbiz: color-mix(in oklab, var(--wa) 66%, white); }
+.app[data-world] .content {
+  background:
+    radial-gradient(1200px 420px at 72% -160px, color-mix(in srgb, var(--wa) 20%, transparent), transparent 70%),
+    linear-gradient(180deg, color-mix(in srgb, var(--wink) 42%, color-mix(in srgb, var(--wa) 6%, var(--bg))) 0, var(--bg) 760px) no-repeat local;
+  transition: background .4s;
+}
+:root[data-theme="dark"] .app[data-world] .content {
+  background:
+    radial-gradient(1200px 420px at 72% -160px, color-mix(in srgb, var(--wa) 30%, transparent), transparent 70%),
+    linear-gradient(180deg, color-mix(in srgb, var(--wa) 12%, var(--bg)) 0, var(--bg) 760px) no-repeat local;
+}
+.app[data-world] .topbar { box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--wbiz) 70%, transparent); }
+.app[data-world] .subtab.active { color: var(--wbiz); }
+.app[data-world] .nav-item.active { border-color: color-mix(in srgb, var(--c) 34%, var(--border)); box-shadow: 0 1px 2px rgba(16,24,40,.05), 0 10px 22px -12px color-mix(in srgb, var(--c) 70%, transparent); }
+.app[data-world] .nav-item.active .lbl .name { color: var(--c); }
+:root[data-theme="dark"] .app[data-world] .nav-item.active .lbl .name { color: color-mix(in oklab, var(--c) 60%, white); }
+.app[data-world] .card:hover { border-color: color-mix(in srgb, var(--wbiz) 22%, var(--border)); }
+
+/* ---- the hero: name in large type, no plate, no ring ---- */
+.hero.wh {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "id actions" "meta meta";
+  gap: 14px 18px; align-items: center; padding: 22px 24px 20px; min-height: 0; border-radius: 20px; isolation: isolate;
+}
+.hero.wh::before { display: none; }
+.wh-id { grid-area: id; display: flex; align-items: center; gap: 16px; min-width: 0; position: relative; z-index: 1; }
+.hero.wh .hero-meta { grid-area: meta; margin-top: 0; position: relative; z-index: 1; }
+.hero.wh .hero-actions { grid-area: actions; align-self: start; position: relative; z-index: 1; }
+.wh-logo {
+  width: 60px; height: 60px; flex: none; border-radius: 18px; display: grid; place-items: center; overflow: hidden;
+  background: var(--surface-2); color: var(--c); font-size: 28px; font-weight: 800; letter-spacing: -1px;
+}
+.wh-logo svg { width: 28px; height: 28px; }
+.wh-logo.has-logo { padding: 6px; background: #fff; }
+.wh-logo.has-logo img { width: 100%; height: 100%; object-fit: contain; display: block; border-radius: 10px; }
+.wh-text { min-width: 0; }
+.wh-kicker { font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--text-muted); margin-bottom: 2px; }
+.hero.wh .wh-name { margin: 0; font-size: 28px; line-height: 1.12; font-weight: 750; letter-spacing: -.6px; color: var(--text-primary); }
+.hero.wh .tagline { margin-top: 4px; font-size: 13.5px; }
+
+/* in a business's world the hero is a banner in its brand colour */
+.app[data-world] .hero.wh {
+  border: 0; color: var(--wink);
+  background:
+    radial-gradient(520px 220px at 0% 0%, rgba(255,255,255,.16), transparent 62%),
+    linear-gradient(118deg, var(--wa) 0%, color-mix(in oklab, var(--wa) 74%, black) 100%);
+  box-shadow: 0 22px 48px -26px color-mix(in srgb, var(--wa) 85%, transparent), 0 2px 6px -2px rgba(0,0,0,.18);
+}
+.app[data-world] .hero.wh .wh-name { color: var(--wink); }
+.app[data-world] .hero.wh .tagline { color: color-mix(in srgb, var(--wink) 82%, transparent); }
+.app[data-world] .hero.wh .wh-kicker { color: color-mix(in srgb, var(--wink) 70%, transparent); }
+.app[data-world] .wh-logo { background: var(--wink); color: var(--wa); box-shadow: 0 10px 26px -12px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.35); }
+.app[data-world] .wh-logo.has-logo { background: var(--wink); }
+.app[data-world] .hero.wh .pill {
+  background: color-mix(in srgb, var(--wink) 13%, transparent); border: 1px solid color-mix(in srgb, var(--wink) 24%, transparent);
+  color: var(--wink); backdrop-filter: blur(6px);
+}
+.app[data-world] .hero.wh .pill.good svg { color: #8ff0c0; }
+.app[data-world] .hero.wh .pill.warn svg { color: #ffd66b; }
+.app[data-world] .hero.wh .pill.bad { background: rgba(255,80,80,.22); border-color: rgba(255,140,140,.5); }
+.app[data-world] .hero.wh .btn, .app[data-world] .hero.wh .icon-btn {
+  background: color-mix(in srgb, var(--wink) 12%, transparent); border: 1px solid color-mix(in srgb, var(--wink) 26%, transparent); color: var(--wink);
+}
+.app[data-world] .hero.wh .btn:hover, .app[data-world] .hero.wh .icon-btn:hover { background: color-mix(in srgb, var(--wink) 22%, transparent); }
+.app[data-world] .hero.wh .btn.primary { background: var(--wink); border-color: var(--wink); color: var(--wa); font-weight: 650; }
+.app[data-world] .hero.wh .btn.primary:hover { filter: brightness(1.04); }
+
+/* the motif, faded in from the right */
+.wh-art { position: absolute; inset: 0 0 0 28%; z-index: 0; pointer-events: none; color: var(--wink);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 38%); mask-image: linear-gradient(90deg, transparent 0, #000 38%); }
+.wh-art svg { width: 100%; height: 100%; display: block; }
+.hero.wh.enter { animation: whIn .55s cubic-bezier(.2,.8,.2,1); }
+.hero.wh.enter .wh-art { animation: whArt 1.1s ease-out; }
+@keyframes whIn { from { opacity: 0; transform: translateY(8px) scale(.992); } }
+@keyframes whArt { from { opacity: 0; transform: translateX(24px); } }
+/* neural */
+.w-line line { stroke: currentColor; stroke-opacity: .2; stroke-width: 1; }
+.w-node circle { fill: currentColor; fill-opacity: .75; animation: wPulse 3.2s ease-in-out infinite; }
+.w-spark { fill: #fff; filter: drop-shadow(0 0 5px currentColor); }
+@keyframes wPulse { 50% { fill-opacity: .25; } }
+/* care */
+.w-hex polygon { fill: none; stroke: currentColor; stroke-opacity: .2; stroke-width: 1.2; }
+.w-ecg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linejoin: round; stroke-dasharray: 900; animation: wEcg 4.5s linear infinite; }
+.w-ecg-glow { fill: none; stroke: currentColor; stroke-opacity: .16; stroke-width: 7; stroke-linejoin: round; }
+.w-plus { stroke: currentColor; stroke-width: 3; stroke-linecap: round; animation: wTwinkle 3.6s ease-in-out infinite; }
+@keyframes wEcg { from { stroke-dashoffset: 900; } to { stroke-dashoffset: -900; } }
+/* soft */
+.w-cloud { fill: currentColor; fill-opacity: .14; animation: wDrift 14s ease-in-out infinite alternate; }
+.w-stitch { fill: none; stroke: currentColor; stroke-opacity: .45; stroke-width: 1.6; stroke-dasharray: 5 6; stroke-linecap: round; }
+.w-star { fill: currentColor; animation: wTwinkle 3s ease-in-out infinite; }
+.w-snow { fill: currentColor; fill-opacity: .8; animation: wSnow linear infinite; }
+@keyframes wDrift { to { transform: translateX(-18px); } }
+@keyframes wSnow { to { transform: translate(-30px, 280px); } }
+/* commerce */
+.w-route { fill: none; stroke: currentColor; stroke-opacity: .5; stroke-width: 1.8; stroke-dasharray: 2 7; stroke-linecap: round; }
+.w-pin { fill: currentColor; fill-opacity: .9; }
+.w-pin-dot { fill: var(--wa, #000); }
+.w-box .t { fill: currentColor; fill-opacity: .55; } .w-box .l { fill: currentColor; fill-opacity: .32; } .w-box .r { fill: currentColor; fill-opacity: .2; }
+.w-box .tape { stroke: var(--wa, #000); stroke-opacity: .5; stroke-width: 3; }
+.w-box { animation: wFloat 4s ease-in-out infinite; }
+.w-courier { fill: #fff; filter: drop-shadow(0 0 6px currentColor); }
+@keyframes wFloat { 50% { transform: translateY(-5px); } }
+/* data */
+.w-aurora path { fill: url(#w-au); animation: wAurora 12s ease-in-out infinite alternate; }
+.w-aurora path.b { animation-duration: 16s; animation-direction: alternate-reverse; }
+.w-dust { fill: currentColor; fill-opacity: .6; animation: wTwinkle 4s ease-in-out infinite; }
+.w-const line { stroke: currentColor; stroke-opacity: .5; stroke-width: 1.2; }
+.w-const .w-pointer { stroke-dasharray: 3 5; stroke-opacity: .35; }
+.w-st { fill: currentColor; }
+.w-polaris path { fill: #fff; } .w-polaris .halo { fill: currentColor; fill-opacity: .25; animation: wHalo 3s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes wAurora { to { transform: translateX(-90px); } }
+@keyframes wHalo { 50% { transform: scale(1.6); fill-opacity: .08; } }
+@keyframes wTwinkle { 50% { opacity: .3; } }
+.w-box, .w-cloud { transform-box: fill-box; }
+@media (prefers-reduced-motion: reduce) { .wh-art *, .hero.wh.enter, .hero.wh.enter .wh-art { animation: none !important; } }
+
+/* page titles elsewhere (Financial Manager): plain type, no plate */
+.hero-title, .fin-title { display: flex; padding: 0; border: 0; background: none; border-radius: 0; font-size: 22px; letter-spacing: -.4px; }
+
+@media (max-width: 900px) {
+  .hero.wh { grid-template-columns: minmax(0, 1fr); grid-template-areas: "id" "meta" "actions"; padding: 18px; }
+  .hero.wh .hero-actions { justify-content: flex-start; }
+  .wh-art { inset: 0 0 0 10%; opacity: .7; }
+}
+@media (max-width: 560px) {
+  .wh-logo { width: 48px; height: 48px; border-radius: 14px; font-size: 22px; }
+  .hero.wh .wh-name { font-size: 22px; }
+}
+.app[data-world] .hero.wh .pill span, .app[data-world] .hero.wh .pill .muted { color: inherit !important; opacity: .85; }
+/* keep the motif quiet behind the buttons (top right) */
+.wh-art {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 38%), radial-gradient(260px 110px at 100% 0, rgba(0,0,0,.18), #000 100%);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(90deg, transparent 0, #000 38%), radial-gradient(260px 110px at 100% 0, rgba(0,0,0,.18), #000 100%);
+  mask-composite: intersect;
+}
+/* the motif gets its own space, left of the buttons */
+.wh-art { inset: 0 250px 0 30%;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 30%); -webkit-mask-composite: source-over;
+  mask-image: linear-gradient(90deg, transparent 0, #000 30%); mask-composite: add; }
+.hero.wh { min-height: 150px; }
+@media (max-width: 900px) { .wh-art { inset: 0 0 0 30%; opacity: .55; } }

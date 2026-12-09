@@ -532,6 +532,10 @@
       { k: 'name', label: 'Name', req: 1 },
       { k: 'short', label: 'Short name (sidebar)' },
       { k: 'tagline', label: 'One-line description', full: 1 },
+      { k: 'sector', label: 'Sector (shown above the name)', full: 1, help: 'For example: Retail · Cairo' },
+      { k: 'wa', label: 'Brand colour', help: 'Hex, e.g. #3366FF. The page takes this colour.' },
+      { k: 'wb', label: 'Second colour', help: 'Hex. Text and logo tile on the banner.' },
+      { k: 'world', label: 'Motif', type: 'select', options: opt(WORLDS), full: 1 },
       { k: 'status', label: 'Stage', type: 'select', options: opt(['Idea', 'Planning', 'Setup', 'Launched', 'Operating', 'Paused']) },
       { k: 'startDate', label: 'Start date', type: 'date' },
       { k: 'partner', label: 'Partner (if any)' },
@@ -603,7 +607,7 @@
       let next;
       if (b.kind === 'job') { const nm = meetingsOf(b.id).filter(isUpcoming).pop(); next = nm ? `next ${fmtDate(nm.date)}` : `${m.open} open`; }
       else next = m.nextMs ? (m.nextMs.due ? `next ${fmtDate(m.nextMs.due)}` : esc(m.nextMs.title)) : `${m.open} open`;
-      return item(b.id, bizColor(b), mk.html, b.short || b.name, `${esc(b.status || '')}${b.status ? ' · ' : ''}${next}`,
+      return item(b.id, tabColor(b), mk.html, b.short || b.name, `${esc(b.status || '')}${b.status ? ' · ' : ''}${next}`,
         '', alert ? `<span class="badge-count" title="${alert} overdue">${alert}</span>` : '', b.name, mk.cls);
     }).join('');
     const fu = finUsed(), alerts = finAlerts();
@@ -684,8 +688,93 @@
     if (isMastered(cb?.id)) setTimeout(() => loadMonitor(cb.id), 0);
     if (isStored(cb?.id)) setTimeout(() => loadStore(cb.id), 0);
     if (cb?.kind === 'job' && cb.sheet && ['overview', 'plan'].includes(UI.sub[cb.id] || 'overview')) setTimeout(() => loadPlan(cb.id), 0);
-    el.style.setProperty('--biz', UI.tab === 'finance' ? 'var(--s6)' : bizColor(UI.tab));
+    const w = UI.tab === 'finance' ? null : worldOf(cb);
+    el.style.setProperty('--biz', UI.tab === 'finance' ? 'var(--s6)' : w ? 'var(--wbiz)' : bizColor(UI.tab));
+    applyWorld();
+    if (UI.lastTab !== UI.tab) { $('.hero.wh', el)?.classList.add('enter'); UI.lastTab = UI.tab; }
     bindDnD();
+  }
+
+  /* ================= business worlds: each business's own palette and motif =================
+     Colours, motif and sector live on the business record (Drive data), set in "Edit business". */
+  const HEX6 = /^#[0-9a-f]{6}$/i;
+  const WORLDS = [['', 'None (plain)'], ['neural', 'Neural network (AI work)'], ['care', 'Care & health (pharmacy)'], ['soft', 'Soft & cosy (kidswear)'], ['commerce', 'Commerce & delivery (marketplace)'], ['data', 'Data aurora (data platform)']];
+  const WORLD_NEUTRAL = { a: '#2f3542', ink: '#e9ebf2' }; // a motif chosen before its colours are
+  function worldOf(b) {
+    if (!b) return null;
+    const w = WORLDS.some(([k]) => k && k === b.world) ? b.world : '';
+    let a = HEX6.test(b.wa || '') ? b.wa : '', ink = HEX6.test(b.wb || '') ? b.wb : '';
+    if (!a && w) { a = WORLD_NEUTRAL.a; ink = ink || WORLD_NEUTRAL.ink; }
+    return a ? { a, ink: ink || '#ffffff', w } : null;
+  }
+  /** the colour a business shows in lists and charts: its own primary when it has one */
+  const tabColor = (b) => worldOf(b)?.a || bizColor(b);
+  function applyWorld() {
+    const app = $('.app'); if (!app) return;
+    const w = UI.tab === 'finance' ? null : worldOf(BIZ(UI.tab));
+    if (!w) { delete app.dataset.world; app.style.removeProperty('--wa'); app.style.removeProperty('--wink'); return; }
+    app.dataset.world = w.w || 'plain';
+    app.style.setProperty('--wa', w.a); app.style.setProperty('--wink', w.ink);
+  }
+
+  /** the motif drawn on the right of a business's hero (SVG, coloured with currentColor) */
+  function worldArt(w) {
+    let seed = 11; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+    const W = 640, H = 220, i0 = (v) => Math.round(v);
+    const svg = (inner, defs = '') => `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMid meet" aria-hidden="true" focusable="false">${defs ? `<defs>${defs}</defs>` : ''}${inner}</svg>`;
+    if (w === 'neural') {
+      const n = [];
+      for (let i = 0; i < 8; i++) for (let j = 0; j < 4; j++) n.push([150 + i * 64 + (rnd() - 0.5) * 38, 28 + j * 55 + (rnd() - 0.5) * 30]);
+      const e = [];
+      n.forEach((p, i) => n.forEach((q, k) => { if (k > i && Math.hypot(p[0] - q[0], p[1] - q[1]) < 92) e.push([p, q]); }));
+      const packets = e.filter((_, i) => i % 6 === 2).slice(0, 6);
+      return svg(`<g class="w-line">${e.map(([p, q]) => `<line x1="${i0(p[0])}" y1="${i0(p[1])}" x2="${i0(q[0])}" y2="${i0(q[1])}"/>`).join('')}</g>
+        <g class="w-node">${n.map((p, i) => `<circle cx="${i0(p[0])}" cy="${i0(p[1])}" r="${i % 5 ? 2.4 : 4.2}" style="animation-delay:${(rnd() * 3).toFixed(2)}s"/>`).join('')}</g>
+        ${packets.map(([p, q], i) => `<circle class="w-spark" r="2.8"><animateMotion dur="${(2.2 + i * 0.6).toFixed(1)}s" repeatCount="indefinite" path="M${i0(p[0])},${i0(p[1])} L${i0(q[0])},${i0(q[1])}"/></circle>`).join('')}`);
+    }
+    if (w === 'care') {
+      const hex = (cx, cy, R) => Array.from({ length: 6 }, (_, k) => { const t = Math.PI / 3 * k + Math.PI / 6; return `${i0(cx + R * Math.cos(t))},${i0(cy + R * Math.sin(t))}`; }).join(' ');
+      const cells = [];
+      for (let i = 0; i < 7; i++) for (let j = 0; j < 4; j++) if (rnd() > 0.42) cells.push(hex(330 + i * 42 + (j % 2) * 21, 20 + j * 36, 20));
+      let d = 'M0,150', x = 0;
+      while (x < W) { d += ` L${x + 70},150 L${x + 82},140 L${x + 92},150 L${x + 100},150 L${x + 110},92 L${x + 122},186 L${x + 134},136 L${x + 142},150`; x += 160; }
+      const plus = [[250, 44], [600, 190], [470, 200], [560, 40]].map(([px, py], k) => `<path class="w-plus" style="animation-delay:${k * 0.8}s" d="M${px - 7},${py} h14 M${px},${py - 7} v14"/>`).join('');
+      return svg(`<g class="w-hex">${cells.map((c) => `<polygon points="${c}"/>`).join('')}</g>${plus}
+        <path class="w-ecg-glow" d="${d}"/><path class="w-ecg" d="${d}"/>`);
+    }
+    if (w === 'soft') {
+      const cloud = (cx, cy, s) => `<g class="w-cloud" transform="translate(${cx} ${cy}) scale(${s})"><circle cx="-26" cy="6" r="18"/><circle cx="0" cy="-6" r="26"/><circle cx="28" cy="4" r="20"/><rect x="-44" y="4" width="92" height="20" rx="10"/></g>`;
+      const star = (sx, sy, k) => `<path class="w-star" style="animation-delay:${k * 0.7}s" d="M${sx},${sy - 7} Q${sx + 1.5},${sy - 1.5} ${sx + 7},${sy} Q${sx + 1.5},${sy + 1.5} ${sx},${sy + 7} Q${sx - 1.5},${sy + 1.5} ${sx - 7},${sy} Q${sx - 1.5},${sy - 1.5} ${sx},${sy - 7}Z"/>`;
+      const snow = Array.from({ length: 22 }, (_, k) => `<circle class="w-snow" cx="${i0(230 + rnd() * 400)}" cy="${i0(-20 - rnd() * 40)}" r="${(1.6 + rnd() * 2.2).toFixed(1)}" style="animation-duration:${(6 + rnd() * 6).toFixed(1)}s;animation-delay:-${(rnd() * 10).toFixed(1)}s"/>`).join('');
+      return svg(`${cloud(470, 70, 1.1)}${cloud(590, 140, 0.8)}${cloud(330, 150, 0.7)}
+        <path class="w-stitch" d="M250,200 C330,120 420,210 520,150 S620,110 660,130"/><path class="w-stitch" d="M300,30 C380,70 470,0 560,40"/>
+        ${star(400, 30, 0)}${star(610, 60, 1)}${star(280, 90, 2)}${star(540, 196, 3)}${snow}`);
+    }
+    if (w === 'commerce') {
+      const box = (x, y, s, k) => `<g class="w-box" style="animation-delay:${k * 0.9}s" transform="translate(${x} ${y}) scale(${s})">
+        <polygon class="t" points="0,-14 26,-1 0,12 -26,-1"/><polygon class="l" points="-26,-1 0,12 0,40 -26,27"/><polygon class="r" points="0,12 26,-1 26,27 0,40"/><path class="tape" d="M-13,-7.5 L13,5.5"/></g>`;
+      const pin = (px, py) => `<path class="w-pin" d="M${px},${py} c-7,-9 -11,-14 -11,-20 a11,11 0 1 1 22,0 c0,6 -4,11 -11,20z"/><circle class="w-pin-dot" cx="${px}" cy="${py - 20}" r="3.6"/>`;
+      const r1 = 'M250,170 C330,60 420,190 520,90 S620,70 640,40', r2 = 'M300,40 C380,110 450,30 560,150';
+      return svg(`<path class="w-route" d="${r1}"/><path class="w-route" d="${r2}"/>
+        ${pin(250, 170)}${pin(470, 120)}${pin(560, 150)}
+        ${box(400, 150, 1, 0)}${box(610, 175, 0.8, 1)}${box(345, 70, 0.7, 2)}
+        <circle class="w-courier" r="4.5"><animateMotion dur="6s" repeatCount="indefinite" path="${r1}"/></circle>
+        <circle class="w-courier" r="3.5"><animateMotion dur="7.5s" repeatCount="indefinite" path="${r2}"/></circle>`);
+    }
+    if (w === 'data') {
+      // the Great Bear (Ursa Major's dipper) pointing to the North Star
+      const st = [[250, 160], [300, 148], [342, 150], [378, 160], [386, 196], [440, 200], [444, 160]];
+      const lines = [[0, 1], [1, 2], [2, 3], [3, 6], [6, 5], [5, 4], [4, 3]];
+      const polaris = [372, 58];
+      const dust = Array.from({ length: 26 }, () => `<circle class="w-dust" cx="${i0(200 + rnd() * 440)}" cy="${i0(rnd() * 210)}" r="${(0.7 + rnd() * 1.3).toFixed(1)}" style="animation-delay:${(rnd() * 4).toFixed(1)}s"/>`).join('');
+      const defs = `<linearGradient id="w-au" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".0"/><stop offset=".5" stop-color="currentColor" stop-opacity=".22"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient>`;
+      return svg(`<g class="w-aurora"><path d="M120,120 C260,40 380,150 520,70 S760,90 820,60 L820,220 L120,220Z"/><path class="b" d="M160,160 C300,90 420,190 560,110 S760,140 820,110 L820,220 L160,220Z"/></g>${dust}
+        <g class="w-const">${lines.map(([a, c]) => `<line x1="${st[a][0]}" y1="${st[a][1]}" x2="${st[c][0]}" y2="${st[c][1]}"/>`).join('')}
+        <line class="w-pointer" x1="${st[6][0]}" y1="${st[6][1]}" x2="${polaris[0]}" y2="${polaris[1] + 8}"/></g>
+        ${st.map(([x, y]) => `<circle class="w-st" cx="${x}" cy="${y}" r="3"/>`).join('')}
+        <g class="w-polaris" transform="translate(${polaris[0]} ${polaris[1]})"><circle r="12" class="halo"/><path d="M0,-13 L2.4,-2.4 L13,0 L2.4,2.4 L0,13 L-2.4,2.4 L-13,0 L-2.4,-2.4Z"/></g>`, defs);
+    }
+    return '';
   }
 
   /* ---------------- business view ---------------- */
@@ -711,11 +800,16 @@
     const mastered = isMastered(b.id), stored = isStored(b.id);
     const sheetUrl = mastered ? monState(b.id).data?.url : stored ? storeState(b.id).data?.url : '';
     return `
-      <section class="card hero">
-        ${ring(m.progress)}
-        <div style="min-width:0">
-          <h2 class="hero-title">${(() => { const mk = bizMark(b); return `<span class="hero-mark ${mk.cls}" style="--c:${bizColor(b)}">${mk.html}</span>`; })()}${esc(b.name)}</h2>
-          <div class="tagline">${esc(b.tagline)}</div>
+      <section class="card hero wh ${worldOf(b) ? 'in-world' : ''}">
+        ${worldOf(b)?.w ? `<div class="wh-art">${worldArt(worldOf(b).w)}</div>` : ''}
+        <div class="wh-id">
+          ${(() => { const mk = bizMark(b); return `<span class="wh-logo ${mk.cls}" style="--c:${tabColor(b)}">${mk.html}</span>`; })()}
+          <div class="wh-text">
+            ${b.sector ? `<div class="wh-kicker">${esc(b.sector)}</div>` : ''}
+            <h2 class="wh-name">${esc(b.name)}</h2>
+            <div class="tagline">${esc(b.tagline)}</div>
+          </div>
+        </div>
           <div class="hero-meta">
             <span class="pill ${hc}" title="Health score ${m.health}/100">${ic(hc === 'good' ? 'check' : 'alert')} ${hl} · ${m.health}</span>
             <span class="pill">${esc(b.status)}</span>
@@ -726,7 +820,6 @@
             ${mastered ? monPill(b) : ''}
             ${stored ? storePill(b) : ''}
           </div>
-        </div>
         <div class="hero-actions">
           <button class="btn" data-act="add" data-type="log">${ic('clock')} Log</button>
           ${mastered ? (sheetUrl ? `<a class="btn primary" href="${esc(sheetUrl)}" target="_blank" rel="noopener">${ic('edit')} Edit in Sheets</a>` : '')
