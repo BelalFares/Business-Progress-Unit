@@ -1408,3 +1408,65 @@ h4.grp span { display: inline-grid; place-items: center; min-width: 18px; height
 :root[data-theme="dark"] .wb-art { opacity: .38; }
 :root[data-theme="dark"] .wb-blob { opacity: .9; }
 :root[data-theme="dark"] .world-bg::after { background: radial-gradient(560px circle at var(--mx, 60%) var(--my, 20%), color-mix(in srgb, var(--wa) 22%, transparent), transparent 65%); }
+
+/* ================= Financial Manager: the wealth world (navy and champagne gold) ================= */
+.hero.fin-wh { grid-template-areas: "id actions" "stat stat" "meta meta"; }
+.fin-wh .wh-logo { background: linear-gradient(145deg, #f3dc9f, var(--wink) 45%, #b8913f); color: var(--wa); }
+.fin-wh .wh-logo svg { width: 30px; height: 30px; stroke-width: 2; }
+.fin-statement { grid-area: stat; position: relative; z-index: 1; display: grid; grid-template-columns: repeat(4, minmax(0, auto)) minmax(220px, 1fr); gap: 10px 34px; align-items: end;
+  padding: 14px 0 2px; border-top: 1px solid color-mix(in srgb, var(--wink) 18%, transparent); }
+.fs-item span { display: block; font-size: 10.5px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: color-mix(in srgb, var(--wink) 72%, transparent); }
+.fs-item b { display: block; margin-top: 3px; font-size: 22px; font-weight: 700; letter-spacing: -.4px; color: #fff; white-space: nowrap; }
+.fs-item:first-child b { background: linear-gradient(180deg, #fff 10%, var(--wink) 120%); -webkit-background-clip: text; background-clip: text; color: transparent; font-size: 26px; }
+.fs-item b.neg { color: #ff9a9a; }
+.fs-meter { min-width: 0; }
+.fs-bar { height: 8px; border-radius: 99px; background: color-mix(in srgb, var(--wink) 16%, transparent); overflow: hidden; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wink) 14%, transparent); }
+.fs-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #a8812f, var(--wink) 60%, #fff3cf); box-shadow: 0 0 14px color-mix(in srgb, var(--wink) 70%, transparent); transition: width .6s cubic-bezier(.2,.8,.2,1); }
+.fs-meter.near .fs-bar i { background: linear-gradient(90deg, #c97a12, #ffc24b); }
+.fs-meter.over .fs-bar i { background: linear-gradient(90deg, #c2352f, #ff7a6b); }
+.fs-cap { margin-top: 7px; font-size: 12px; color: color-mix(in srgb, var(--wink) 85%, transparent); display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.fs-cap b { color: #fff; font-size: 13px; }
+.fs-cap span { margin-left: auto; color: color-mix(in srgb, var(--wink) 65%, transparent); }
+.fin-wh .wh-name { color: #fff !important; }
+.fin-wh .period-switch { background: color-mix(in srgb, var(--wink) 12%, transparent); border: 1px solid color-mix(in srgb, var(--wink) 26%, transparent); border-radius: 12px; color: var(--wink); }
+.fin-wh .period-switch .period-label { color: #fff; }
+.fin-wh .period-switch .icon-btn { background: none !important; border: 0 !important; }
+
+/* hero motif */
+.w-grid line { stroke: currentColor; stroke-opacity: .12; stroke-dasharray: 2 6; }
+.w-candle line { stroke: currentColor; stroke-opacity: .35; stroke-width: 1.2; }
+.w-candle rect { fill: currentColor; fill-opacity: .28; } .w-candle.dn rect { fill-opacity: .12; }
+.w-area { fill: url(#w-gold); }
+.w-trend { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; filter: drop-shadow(0 0 6px color-mix(in srgb, currentColor 60%, transparent)); stroke-dasharray: 1200; animation: wDraw 2.4s cubic-bezier(.2,.8,.2,1) both; }
+.w-tip { fill: #fff; } .w-tip-halo { fill: currentColor; fill-opacity: .25; animation: wHalo 2.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.w-coin circle { fill: currentColor; fill-opacity: .55; } .w-coin circle.in { fill: none; stroke: #fff; stroke-opacity: .5; stroke-width: 1; }
+.w-coin { animation: wCoin 7.8s linear infinite; opacity: 0; }
+@keyframes wDraw { from { stroke-dashoffset: 1200; } to { stroke-dashoffset: 0; } }
+@keyframes wCoin { 0% { opacity: 0; translate: 0 0; } 15% { opacity: .9; } 85% { opacity: .5; } 100% { opacity: 0; translate: 0 -200px; } }
+
+/* page backdrop */
+.b-grid line { stroke: currentColor; stroke-opacity: .28; stroke-width: 1; }
+.b-candle line { stroke: currentColor; stroke-opacity: .55; stroke-width: 1.6; }
+.b-candle rect { fill: currentColor; fill-opacity: .45; } .b-candle.dn rect { fill-opacity: .18; }
+.b-mkt { fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-dasharray: 2600; animation: bMkt 16s ease-in-out infinite; }
+@keyframes bMkt { 0% { stroke-dashoffset: 2600; } 60%, 100% { stroke-dashoffset: 0; } }
+.b-gold { fill: #e3c27a; animation: bRise linear infinite; }
+@keyframes bRise { to { transform: translate(30px, -1100px); } }
+:root:not([data-theme="dark"]) .app[data-world="wealth"] .wb-layer { color: #2a3d6e; }
+:root:not([data-theme="dark"]) .app[data-world="wealth"] .b-gold { fill: #b8913f; }
+
+/* surfaces in the wealth world: gold hairlines, the active tab navy and gold */
+.app[data-world="wealth"] .content .card.kpi { border-top: 1px solid color-mix(in srgb, var(--wink) 70%, transparent); }
+.app[data-world="wealth"] .subtab.active { background: linear-gradient(135deg, var(--wa), color-mix(in oklab, var(--wa) 70%, #2a4a8a)); color: var(--wink); }
+:root[data-theme="dark"] .app[data-world="wealth"] { --wbiz: #d9b866; }
+:root[data-theme="dark"] .app[data-world="wealth"] .subtab.active { box-shadow: 0 0 0 1px color-mix(in srgb, var(--wink) 30%, transparent), 0 8px 20px -10px #000 !important; }
+@media (max-width: 900px) {
+  .hero.fin-wh { grid-template-areas: "id" "stat" "meta" "actions"; }
+  .fin-statement { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; }
+  .fs-meter { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) { .w-coin, .w-trend { animation: none !important; opacity: 1; } }
+/* the finance motif stays in the title band, above the statement */
+.fin-wh .wh-art { inset: 0 240px auto 36%; height: 112px; }
+.fin-statement { background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--wa) 40%, transparent)); }
+@media (max-width: 900px) { .fin-wh .wh-art { inset: 0 0 auto 40%; height: 96px; } }

@@ -620,7 +620,7 @@
       </div>
       <div class="nav-group">
         <div class="nav-label"><span>Money</span></div>
-        ${item('finance', 'var(--s6)', ic('wallet'), 'Financial Manager',
+        ${item('finance', FIN_NAV, ic('wallet'), 'Financial Manager',
           fu == null ? 'Fin Tracking' : `${Math.round(fu * 100)}% used · ${alerts ? `${alerts} over budget` : 'on budget'}`,
           navRing(fu, fu == null ? '' : `${Math.round(fu * 100)}% of this month's budget used`), alerts ? `<span class="badge-count" title="${alerts} categories over budget">${alerts}</span>` : '', 'Financial Manager')}
       </div>
@@ -688,8 +688,8 @@
     if (isMastered(cb?.id)) setTimeout(() => loadMonitor(cb.id), 0);
     if (isStored(cb?.id)) setTimeout(() => loadStore(cb.id), 0);
     if (cb?.kind === 'job' && cb.sheet && ['overview', 'plan'].includes(UI.sub[cb.id] || 'overview')) setTimeout(() => loadPlan(cb.id), 0);
-    const w = UI.tab === 'finance' ? null : worldOf(cb);
-    el.style.setProperty('--biz', UI.tab === 'finance' ? 'var(--s6)' : w ? 'var(--wbiz)' : bizColor(UI.tab));
+    const w = UI.tab === 'finance' ? FIN_WORLD : worldOf(cb);
+    el.style.setProperty('--biz', w ? 'var(--wbiz)' : bizColor(UI.tab));
     applyWorld();
     if (UI.lastTab !== UI.tab) { $('.hero.wh', el)?.classList.add('enter'); UI.lastTab = UI.tab; }
     bindDnD();
@@ -711,15 +711,65 @@
   const tabColor = (b) => worldOf(b)?.a || bizColor(b);
   function applyWorld() {
     const app = $('.app'); if (!app) return;
-    const w = UI.tab === 'finance' ? null : worldOf(BIZ(UI.tab));
+    const w = UI.tab === 'finance' ? FIN_WORLD : worldOf(BIZ(UI.tab));
     paintBackdrop(w);
     if (!w) { delete app.dataset.world; app.style.removeProperty('--wa'); app.style.removeProperty('--wink'); return; }
     app.dataset.world = w.w || 'plain';
     app.style.setProperty('--wa', w.a); app.style.setProperty('--wink', w.ink);
   }
 
+  /* ---- Financial Manager's world: midnight navy and champagne gold ---- */
+  const FIN_WORLD = { a: '#0E1A36', ink: '#E3C27A', w: 'wealth' };
+  const FIN_NAV = '#C9A24D'; // the gold the sidebar shows for it
+
+  // a smooth line through points (Catmull-Rom to Bézier)
+  function smoothPath(pts) {
+    let d = `M${pts[0][0]},${pts[0][1]}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || p2;
+      d += ` C${(p1[0] + (p2[0] - p0[0]) / 6).toFixed(1)},${(p1[1] + (p2[1] - p0[1]) / 6).toFixed(1)} ${(p2[0] - (p3[0] - p1[0]) / 6).toFixed(1)},${(p2[1] - (p3[1] - p1[1]) / 6).toFixed(1)} ${p2[0]},${p2[1]}`;
+    }
+    return d;
+  }
+  function wealthArt() {
+    let seed = 5; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+    const pts = []; let y = 170;
+    for (let x = 200; x <= 640; x += 40) { pts.push([x, Math.round(y)]); y = Math.max(40, Math.min(190, y - 10 + (rnd() - 0.42) * 34)); }
+    const line = smoothPath(pts), last = pts[pts.length - 1];
+    const candles = Array.from({ length: 11 }, (_, i) => {
+      const x = 230 + i * 38, mid = 120 + (rnd() - 0.5) * 70, h = 14 + rnd() * 36, up = rnd() > 0.4;
+      return `<g class="w-candle ${up ? 'up' : 'dn'}"><line x1="${x}" x2="${x}" y1="${Math.round(mid - h / 2 - 10)}" y2="${Math.round(mid + h / 2 + 10)}"/><rect x="${x - 5}" y="${Math.round(mid - h / 2)}" width="10" height="${Math.round(h)}" rx="1.5"/></g>`;
+    }).join('');
+    const coins = Array.from({ length: 6 }, (_, k) => `<g class="w-coin" style="animation-delay:-${(k * 1.3).toFixed(1)}s" transform="translate(${Math.round(300 + rnd() * 320)} 210)"><circle r="7"/><circle r="4.2" class="in"/></g>`).join('');
+    return `<svg viewBox="0 0 640 220" preserveAspectRatio="xMaxYMid meet" aria-hidden="true" focusable="false">
+      <defs><linearGradient id="w-gold" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".35"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+      <g class="w-grid">${[60, 110, 160].map((gy) => `<line x1="180" x2="640" y1="${gy}" y2="${gy}"/>`).join('')}</g>
+      ${candles}
+      <path class="w-area" d="${line} L${last[0]},220 L${pts[0][0]},220Z"/>
+      <path class="w-trend" d="${line}"/>
+      <circle class="w-tip" cx="${last[0]}" cy="${last[1]}" r="4.5"/><circle class="w-tip-halo" cx="${last[0]}" cy="${last[1]}" r="11"/>
+      ${coins}</svg>`;
+  }
+  function wealthBackdrop() {
+    let seed = 41; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+    const W = 1600, H = 1000;
+    const grid = [];
+    for (let x = 0; x <= W; x += 80) grid.push(`<line x1="${x}" x2="${x}" y1="0" y2="${H}"/>`);
+    for (let y = 0; y <= H; y += 80) grid.push(`<line x1="0" x2="${W}" y1="${y}" y2="${y}"/>`);
+    const walk = (y0, drift) => { const p = []; let y = y0; for (let x = -40; x <= W + 40; x += 64) { p.push([x, Math.round(y)]); y += drift + (rnd() - 0.5) * 70; } return smoothPath(p); };
+    const lines = [[760, -9], [520, -4], [300, 3]].map(([y0, dr], k) => `<path class="b-mkt" style="animation-delay:-${k * 4}s" d="${walk(y0, dr)}"/>`).join('');
+    const candles = Array.from({ length: 34 }, (_, i) => {
+      const x = 30 + i * 47, mid = 880 - i * 6 + (rnd() - 0.5) * 60, h = 20 + rnd() * 60, up = rnd() > 0.38;
+      return `<g class="b-candle ${up ? 'up' : 'dn'}"><line x1="${x}" x2="${x}" y1="${Math.round(mid - h / 2 - 16)}" y2="${Math.round(mid + h / 2 + 16)}"/><rect x="${x - 9}" y="${Math.round(mid - h / 2)}" width="18" height="${Math.round(h)}" rx="2"/></g>`;
+    }).join('');
+    const dust = Array.from({ length: 60 }, () => `<circle class="b-gold" cx="${Math.round(rnd() * W)}" cy="${Math.round(H + 20 + rnd() * 40)}" r="${(1.2 + rnd() * 2.4).toFixed(1)}" style="animation-duration:${(14 + rnd() * 16).toFixed(1)}s;animation-delay:-${(rnd() * 30).toFixed(1)}s"/>`).join('');
+    return `<svg class="wb-art" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+      <g class="b-grid">${grid.join('')}</g>${candles}${lines}${dust}</svg>`;
+  }
+
   /** the page-wide backdrop of a business's world: a large, faint version of its motif */
   function worldBackdrop(w) {
+    if (w === 'wealth') return wealthBackdrop();
     let seed = 29; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
     const W = 1600, H = 1000, R = (v) => Math.round(v);
     const svg = (inner, defs = '') => `<svg class="wb-art" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">${defs ? `<defs>${defs}</defs>` : ''}${inner}</svg>`;
@@ -809,6 +859,7 @@
 
   /** the motif drawn on the right of a business's hero (SVG, coloured with currentColor) */
   function worldArt(w) {
+    if (w === 'wealth') return wealthArt();
     let seed = 11; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
     const W = 640, H = 220, i0 = (v) => Math.round(v);
     const svg = (inner, defs = '') => `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMid meet" aria-hidden="true" focusable="false">${defs ? `<defs>${defs}</defs>` : ''}${inner}</svg>`;
@@ -1902,16 +1953,31 @@
     const src = S.fin && S.fin.source;
     const showPeriod = M && (sub === 'dashboard' || sub === 'tx');
     const used = M ? M.per.used : null, alerts = M ? M.per.categories.filter((c) => c.status === 'over' && c.spent > 0).length : 0;
-    const head = `<section class="card hero fin-hero">
-        ${used == null ? '' : ring(Math.round(used * 100), 60, 6, 'used', '%', used > 1 ? 'var(--bad)' : used >= 0.85 ? 'var(--warn)' : 'var(--biz)')}
-        <div style="min-width:0">
-          <h2 class="hero-title"><span class="hero-mark" style="--c:var(--s6)">${ic('wallet')}</span>Financial Manager</h2>
-          <div class="tagline">Budget, spending, savings and wealth</div>
+    const per = M?.per, F = M ? periodFacts(per, M.t) : null;
+    const meter = used == null ? '' : `<div class="fs-meter ${used > 1 ? 'over' : used >= 0.85 ? 'near' : ''}">
+        <div class="fs-bar" data-tt="${esc(ttRows('Budget used', [['Spent', sar2(per.spent)], ['Budget', sar2(per.budget)], ['Used', pctf(used)]]))}"><i style="width:${(Math.min(1, used) * 100).toFixed(1)}%"></i></div>
+        <div class="fs-cap"><b class="num">${pctf(used)}</b> of budget used<span>${per.state === 'current' && F.left > 0 ? `${F.left} day${F.left === 1 ? '' : 's'} left in ${esc(periodLabel(per))}` : esc(periodLabel(per))}</span></div></div>`;
+    const head = `<section class="card hero wh fin-wh in-world">
+        <div class="wh-art">${wealthArt()}</div>
+        <div class="wh-id">
+          <span class="wh-logo">${ic('wallet')}</span>
+          <div class="wh-text">
+            <div class="wh-kicker">Personal finance · SAR</div>
+            <h2 class="wh-name">Financial Manager</h2>
+            <div class="tagline">Budget, spending, savings and wealth</div>
+          </div>
+        </div>
+        ${M ? `<div class="fin-statement">
+          <div class="fs-item"><span>Spent</span><b class="num">${sar2(per.spent)}</b></div>
+          <div class="fs-item"><span>Budget</span><b class="num">${sar(per.budget)}</b></div>
+          <div class="fs-item"><span>Remaining</span><b class="num ${per.remaining < 0 ? 'neg' : ''}">${sar2(per.remaining)}</b></div>
+          <div class="fs-item"><span>Income</span><b class="num">${sar(per.income)}</b></div>
+          ${meter}
+        </div>` : ''}
           <div class="hero-meta">
             ${M ? `<span class="pill ${alerts ? 'bad' : 'good'}">${ic(alerts ? 'alert' : 'check')} ${alerts ? `${alerts} ${alerts === 1 ? 'category' : 'categories'} over budget` : 'All categories within budget'}</span>
             ${showPeriod ? '' : `<span class="pill">${ic('clock')} ${periodLabel(M.per)}</span>`}` : ''}
           </div>
-        </div>
         <div class="hero-actions">
           ${showPeriod ? periodSwitch(M.per) : ''}
           ${src ? `<a class="btn" href="${esc(src.url)}" target="_blank" rel="noopener" title="Open ${esc(src.name)} · last read ${esc(new Date(src.importedAt).toLocaleString('en-GB'))}">${ic('file')} Open sheet</a>` : ''}
