@@ -712,10 +712,100 @@
   function applyWorld() {
     const app = $('.app'); if (!app) return;
     const w = UI.tab === 'finance' ? null : worldOf(BIZ(UI.tab));
+    paintBackdrop(w);
     if (!w) { delete app.dataset.world; app.style.removeProperty('--wa'); app.style.removeProperty('--wink'); return; }
     app.dataset.world = w.w || 'plain';
     app.style.setProperty('--wa', w.a); app.style.setProperty('--wink', w.ink);
   }
+
+  /** the page-wide backdrop of a business's world: a large, faint version of its motif */
+  function worldBackdrop(w) {
+    let seed = 29; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+    const W = 1600, H = 1000, R = (v) => Math.round(v);
+    const svg = (inner, defs = '') => `<svg class="wb-art" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">${defs ? `<defs>${defs}</defs>` : ''}${inner}</svg>`;
+    if (w === 'neural') {
+      const n = Array.from({ length: 64 }, () => [R(rnd() * W), R(rnd() * H)]);
+      const e = [];
+      n.forEach((p, i) => n.forEach((q, k) => { if (k > i && Math.hypot(p[0] - q[0], p[1] - q[1]) < 190) e.push([p, q]); }));
+      const pk = e.filter((_, i) => i % 9 === 4).slice(0, 10);
+      return svg(`<g class="b-line">${e.map(([p, q]) => `<line x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}"/>`).join('')}</g>
+        <g class="b-node">${n.map((p, i) => `<circle cx="${p[0]}" cy="${p[1]}" r="${i % 6 ? 2.6 : 5}" style="animation-delay:${(rnd() * 4).toFixed(2)}s"/>`).join('')}</g>
+        ${pk.map(([p, q], i) => `<circle class="b-spark" r="3.4"><animateMotion dur="${(3 + i * 0.7).toFixed(1)}s" repeatCount="indefinite" path="M${p[0]},${p[1]} L${q[0]},${q[1]}"/></circle>`).join('')}`);
+    }
+    if (w === 'care') {
+      const hex = (cx, cy, r) => Array.from({ length: 6 }, (_, k) => { const t = Math.PI / 3 * k + Math.PI / 6; return `${R(cx + r * Math.cos(t))},${R(cy + r * Math.sin(t))}`; }).join(' ');
+      const cells = [];
+      for (let i = 0; i < 30; i++) for (let j = 0; j < 22; j++) if (rnd() > 0.8) cells.push(hex(i * 56 + (j % 2) * 28, j * 48, 27));
+      const ecg = (y) => { let d = `M-40,${y}`, x = -40; while (x < W + 40) { d += ` L${x + 150},${y} L${x + 168},${y - 14} L${x + 184},${y} L${x + 196},${y} L${x + 210},${y - 80} L${x + 226},${y + 56} L${x + 242},${y - 20} L${x + 254},${y}`; x += 320; } return d; };
+      const plus = Array.from({ length: 16 }, (_, k) => { const x = R(rnd() * W), y = R(rnd() * H); return `<path class="b-plus" style="animation-delay:${(k * 0.45).toFixed(2)}s" d="M${x - 9},${y} h18 M${x},${y - 9} v18"/>`; }).join('');
+      return svg(`<g class="b-hex">${cells.map((c) => `<polygon points="${c}"/>`).join('')}</g>${plus}
+        ${[260, 610, 900].map((y, k) => `<path class="b-ecg" style="animation-delay:-${k * 2.2}s" d="${ecg(y)}"/>`).join('')}`);
+    }
+    if (w === 'soft') {
+      const cloud = (cx, cy, s, k) => `<g class="b-cloud" style="animation-delay:-${k * 3}s" transform="translate(${cx} ${cy}) scale(${s})"><circle cx="-26" cy="6" r="18"/><circle cx="0" cy="-6" r="26"/><circle cx="28" cy="4" r="20"/><rect x="-44" y="4" width="92" height="20" rx="10"/></g>`;
+      const star = (x, y, k) => `<path class="b-star" style="animation-delay:${(k * 0.6).toFixed(1)}s" d="M${x},${y - 9} Q${x + 2},${y - 2} ${x + 9},${y} Q${x + 2},${y + 2} ${x},${y + 9} Q${x - 2},${y + 2} ${x - 9},${y} Q${x - 2},${y - 2} ${x},${y - 9}Z"/>`;
+      const clouds = Array.from({ length: 9 }, (_, k) => cloud(R(rnd() * W), R(rnd() * H), (1.2 + rnd() * 1.6).toFixed(2), k)).join('');
+      const stars = Array.from({ length: 16 }, (_, k) => star(R(rnd() * W), R(rnd() * H), k)).join('');
+      const snow = Array.from({ length: 80 }, () => `<circle class="b-snow" cx="${R(rnd() * W)}" cy="${R(-30 - rnd() * 60)}" r="${(1.8 + rnd() * 3).toFixed(1)}" style="animation-duration:${(12 + rnd() * 14).toFixed(1)}s;animation-delay:-${(rnd() * 26).toFixed(1)}s"/>`).join('');
+      return svg(`${clouds}
+        <path class="b-stitch" d="M-50,820 C300,640 620,900 980,700 S1460,560 1700,640"/><path class="b-stitch" d="M-50,240 C260,320 520,140 860,220 S1380,330 1700,180"/>
+        ${stars}${snow}`);
+    }
+    if (w === 'commerce') {
+      const dots = []; for (let x = 20; x < W; x += 40) for (let y = 20; y < H; y += 40) if (rnd() > 0.55) dots.push(`<circle cx="${x}" cy="${y}" r="1.4"/>`);
+      const routes = Array.from({ length: 6 }, () => { const a = [R(rnd() * W), R(rnd() * H)], b = [R(rnd() * W), R(rnd() * H)]; const c = [R((a[0] + b[0]) / 2 + (rnd() - 0.5) * 500), R(Math.min(a[1], b[1]) - 160 - rnd() * 200)]; return { a, b, d: `M${a[0]},${a[1]} Q${c[0]},${c[1]} ${b[0]},${b[1]}` }; });
+      const pin = ([x, y]) => `<path class="b-pin" d="M${x},${y} c-8,-11 -13,-17 -13,-24 a13,13 0 1 1 26,0 c0,7 -5,13 -13,24z"/>`;
+      const box = (x, y, s, k) => `<g class="b-box" style="animation-delay:-${k}s" transform="translate(${x} ${y}) scale(${s})"><polygon class="t" points="0,-14 26,-1 0,12 -26,-1"/><polygon class="l" points="-26,-1 0,12 0,40 -26,27"/><polygon class="r" points="0,12 26,-1 26,27 0,40"/></g>`;
+      return svg(`<g class="b-dots">${dots.join('')}</g>
+        ${routes.map((r) => `<path class="b-route" d="${r.d}"/>`).join('')}
+        ${routes.map((r) => pin(r.a) + pin(r.b)).join('')}
+        ${Array.from({ length: 7 }, (_, k) => box(R(rnd() * W), R(rnd() * H), (1.2 + rnd()).toFixed(2), k)).join('')}
+        ${routes.map((r, i) => `<circle class="b-courier" r="5"><animateMotion dur="${(7 + i * 1.3).toFixed(1)}s" repeatCount="indefinite" path="${r.d}"/></circle>`).join('')}`);
+    }
+    if (w === 'data') {
+      const stars = Array.from({ length: 160 }, () => `<circle class="b-dust" cx="${R(rnd() * W)}" cy="${R(rnd() * H)}" r="${(0.6 + rnd() * 1.8).toFixed(1)}" style="animation-delay:${(rnd() * 5).toFixed(1)}s"/>`).join('');
+      const st = [[980, 330], [1060, 300], [1130, 306], [1190, 330], [1200, 400], [1300, 410], [1310, 330]];
+      const lines = [[0, 1], [1, 2], [2, 3], [3, 6], [6, 5], [5, 4], [4, 3]];
+      const polaris = [1350, 120];
+      const defs = `<linearGradient id="b-au" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity="0"/><stop offset=".45" stop-color="currentColor" stop-opacity=".55"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient>`;
+      return svg(`<g class="b-aurora"><path d="M-200,260 C200,80 520,360 900,180 S1500,120 1900,260 L1900,560 C1500,420 1200,560 900,460 S300,420 -200,560Z"/><path class="b" d="M-200,380 C260,220 600,460 980,300 S1600,300 1900,380 L1900,640 C1500,520 1100,660 760,560 S200,560 -200,640Z"/></g>
+        ${stars}
+        <g class="b-const">${lines.map(([a, c]) => `<line x1="${st[a][0]}" y1="${st[a][1]}" x2="${st[c][0]}" y2="${st[c][1]}"/>`).join('')}<line class="p" x1="${st[6][0]}" y1="${st[6][1]}" x2="${polaris[0]}" y2="${polaris[1] + 14}"/></g>
+        ${st.map(([x, y]) => `<circle class="b-st" cx="${x}" cy="${y}" r="4"/>`).join('')}
+        <g class="b-polaris" transform="translate(${polaris[0]} ${polaris[1]})"><circle r="22" class="halo"/><path d="M0,-22 L4,-4 L22,0 L4,4 L0,22 L-4,4 L-22,0 L-4,-4Z"/></g>`, defs);
+    }
+    return '';
+  }
+
+  /** shows the active business's world behind the page, crossfading when the world changes */
+  function paintBackdrop(w) {
+    const main = $('.main'); if (!main) return;
+    let bg = $('#world-bg');
+    if (!bg) { bg = document.createElement('div'); bg.id = 'world-bg'; bg.className = 'world-bg'; bg.setAttribute('aria-hidden', 'true'); main.prepend(bg); }
+    const key = w ? `${w.w}|${w.a}|${w.ink}` : '';
+    if (bg.dataset.key === key) return;
+    bg.dataset.key = key;
+    $$('.wb-layer', bg).forEach((old) => { old.classList.remove('on'); setTimeout(() => old.remove(), 800); });
+    if (!w) return;
+    const layer = document.createElement('div');
+    layer.className = `wb-layer wb-${w.w || 'plain'}`;
+    layer.innerHTML = `<i class="wb-blob a"></i><i class="wb-blob b"></i>${w.w ? worldBackdrop(w.w) : ''}<i class="wb-grain"></i>`;
+    bg.appendChild(layer);
+    requestAnimationFrame(() => requestAnimationFrame(() => layer.classList.add('on')));
+  }
+  // a soft light follows the pointer across the backdrop and the card under it
+  (() => {
+    let raf = 0, ev = null;
+    document.addEventListener('pointermove', (e) => {
+      ev = e; if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0; const app = $('.app'); if (!app || !app.dataset.world || !ev) return;
+        const bg = $('#world-bg'); if (bg) { const r = bg.getBoundingClientRect(); bg.style.setProperty('--mx', `${ev.clientX - r.left}px`); bg.style.setProperty('--my', `${ev.clientY - r.top}px`); }
+        const card = ev.target.closest?.('.content .card:not(.hero)');
+        if (card) { const r = card.getBoundingClientRect(); card.style.setProperty('--cx', `${ev.clientX - r.left}px`); card.style.setProperty('--cy', `${ev.clientY - r.top}px`); }
+      });
+    }, { passive: true });
+  })();
 
   /** the motif drawn on the right of a business's hero (SVG, coloured with currentColor) */
   function worldArt(w) {
