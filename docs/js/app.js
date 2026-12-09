@@ -549,6 +549,7 @@
       { k: 'wa', label: 'Brand colour', help: 'Hex, e.g. #3366FF. The page takes this colour.' },
       { k: 'wb', label: 'Second colour', help: 'Hex. Text and logo tile on the banner.' },
       { k: 'logo', label: 'Logo', type: 'logo', full: 1, help: 'PNG, JPG, WebP or SVG (best: SVG or a transparent PNG). Kept in your Drive data.' },
+      { k: 'logoBg', label: 'Logo tile colour', help: 'Hex, e.g. #FFFFFF. Empty: the second colour.' },
       { k: 'world', label: 'Motif', type: 'select', options: opt(WORLDS), full: 1 },
       { k: 'status', label: 'Stage', type: 'select', options: opt(['Idea', 'Planning', 'Setup', 'Building', 'Launched', 'Operating', 'Paused']) },
       { k: 'startDate', label: 'Start date', type: 'date' },
@@ -979,7 +980,7 @@
       <section class="card hero wh ${worldOf(b) ? 'in-world' : ''}">
         ${worldOf(b)?.w ? `<div class="wh-art">${worldArt(worldOf(b).w)}</div>` : ''}
         <div class="wh-id">
-          ${(() => { const mk = bizMark(b); return `<span class="wh-logo ${mk.cls}" style="--c:${tabColor(b)}">${mk.html}</span>`; })()}
+          ${(() => { const mk = bizMark(b), bg = mk.cls && /^#[0-9a-f]{3,8}$/i.test(b.logoBg || '') ? `;background:${b.logoBg}` : ''; return `<span class="wh-logo ${mk.cls}" style="--c:${tabColor(b)}${bg}">${mk.html}</span>`; })()}
           <div class="wh-text">
             ${b.sector ? `<div class="wh-kicker">${esc(b.sector)}</div>` : ''}
             <h2 class="wh-name">${esc(b.name)}</h2>
@@ -3022,7 +3023,7 @@
       if (fd.type === 'textarea') ctl = `<textarea class="input${fd.tall ? ' tall' : ''}" name="${fd.k}">${esc(val)}</textarea>`;
       else if (fd.type === 'select') ctl = `<select class="input" name="${fd.k}">${fd.options.map(([o, l]) => `<option value="${esc(o)}" ${String(val) === String(o) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
       else if (fd.type === 'logo') {
-        const u = safeLogo(val), tile = /^#[0-9a-f]{3,8}$/i.test(v.wb || '') ? v.wb : '#fff';
+        const u = safeLogo(val), tile = [v.logoBg, v.wb].find((c) => /^#[0-9a-f]{3,8}$/i.test(c || '')) || '#fff';
         ctl = `<div class="logo-field"><span class="logo-prev" style="background:${tile}">${u ? `<img src="${u}" alt="">` : '<span class="muted small">No logo</span>'}</span>
           <input type="hidden" name="${fd.k}" value="${esc(u)}">
           <div class="logo-tools"><label class="btn sm">${ic('plus')} Upload<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" data-logo-file hidden></label>
@@ -3052,7 +3053,8 @@
         try { show(await logoData(f, form.querySelector('[data-logo-key]').checked)); } catch (e) { toast(e.message, true); }
       });
       rm.addEventListener('click', () => show(''));
-      form.elements.wb?.addEventListener('input', (e) => { if (/^#[0-9a-f]{3,8}$/i.test(e.target.value.trim())) prev.style.background = e.target.value.trim(); });
+      const tint = () => { prev.style.background = [form.elements.logoBg?.value.trim(), form.elements.wb?.value.trim()].find((c) => /^#[0-9a-f]{3,8}$/i.test(c || '')) || '#fff'; };
+      form.elements.wb?.addEventListener('input', tint); form.elements.logoBg?.addEventListener('input', tint);
     }
     form.addEventListener('submit', (e) => {
       e.preventDefault();
