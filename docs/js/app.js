@@ -3109,7 +3109,6 @@
       <div class="modal-head"><h3>${editing ? 'Edit' : 'New'} ${sc.label.toLowerCase()}${type !== 'txn' && type !== 'settings' && type !== 'biz' ? ` <span class="muted small">· ${esc(BIZ(biz)?.name)}</span>` : ''}</h3><button type="button" class="icon-btn" data-act="close-modal" aria-label="Close">${ic('x')}</button></div>
       <div class="modal-body">${fields.map(fieldHtml).join('')}</div>
       <div class="modal-foot">${editing && sc.coll && type !== 'biz' ? `<button type="button" class="btn danger left" data-act="del" data-type="${type}" data-id="${esc(item.id)}">${ic('trash')} Delete</button>` : ''}
-        ${type === 'settings' ? `<button type="button" class="btn danger left" data-act="reset">Reset all data</button>` : ''}
         <button type="button" class="btn" data-act="close-modal">Cancel</button><button class="btn primary">${editing ? 'Save' : 'Create'}</button></div>
     </form></div>`;
     const form = $('#modal-form');
@@ -3303,16 +3302,6 @@
       case 'fin-refresh': finRefresh(); break;
       case 'subs-all': UI.subsAll = !UI.subsAll; renderContent(); break;
       case 'ftx-csv': exportFinCSV(); break;
-      case 'reset': {
-        const snap = JSON.stringify(S);
-        const apply = (st) => {
-          const fin = S.fin; S = migrate(st || EMPTY()); if (fin) S.fin = fin;
-          save(); closeModal(); render();
-          toast(st ? 'All data reset to starter plans' : 'All data cleared', false, () => { S = JSON.parse(snap); save(); render(); });
-        };
-        api('seed').then((d) => apply(d.state)).catch((err) => toast(err.message, true));
-        break;
-      }
       case 'signout': signOut(); break;
     }
   });
