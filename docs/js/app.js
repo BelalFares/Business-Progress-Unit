@@ -558,7 +558,8 @@
       { k: 'budget', label: `Budget (${S.settings.baseCurrency})`, type: 'number', help: 'Planned total spend to compare against in Financial Manager.' },
       ...(isWorkBiz(b) ? [{ k: 'sheet', label: 'Plan sheet (Google Sheets link)', full: 1, help: 'Read live and read-only in Data & models. Kept in your Drive data only.' },
         { k: 'monitor', label: 'Monitoring sheet (Google Sheets link)', full: 1, help: 'The master copy of meetings, actions, people… When set, this tab is read from it, and every change you make in the app is written back into it.' }]
-        : [{ k: 'store', label: 'Business sheet (Google Sheets link)', full: 1, help: 'The master copy of this business: the app reads it and writes every change back into it. Kept in your Drive data only.' },
+        : [{ k: 'sheet', label: 'Feasibility study (Google Sheets link)', full: 1, help: 'Read live and read-only: its summary, inputs, market, model, statements, indicators and brand lists become this tab. Linking it removes the starter sample records of this business.' },
+          { k: 'store', label: 'Business sheet (Google Sheets link)', full: 1, help: 'The master copy of this business: the app reads it and writes every change back into it. Kept in your Drive data only.' },
           { k: 'ops', label: 'Operations sheet (Google Sheets link)', full: 1, help: 'Sales, products, production, stock, purchases, expenses, suppliers and factories. Read live; the app adds and edits rows in its input cells only, never its formulas.' }]),
     ] },
     settings: { label: 'Settings', fields: () => [
@@ -592,6 +593,7 @@
   /* ---------------- render: shell ---------------- */
   function render() {
     applyMonitors();
+    if (dropStudySamples()) save();
     applyTheme();
     $('.app').classList.toggle('sb-pinned', UI.pinned && WIDE.matches);
     renderSidebar(); renderTopbar(); renderContent();
@@ -706,6 +708,7 @@
     if (isMastered(cb?.id)) setTimeout(() => loadMonitor(cb.id), 0);
     if (isStored(cb?.id)) setTimeout(() => loadStore(cb.id), 0);
     if (hasOps(cb?.id)) setTimeout(() => loadOps(cb.id), 0);
+    if (hasStudy(cb?.id)) { studyState(cb); setTimeout(() => loadPlan(cb.id), 0); }
     if (cb?.kind === 'job' && cb.sheet && ['overview', 'plan'].includes(UI.sub[cb.id] || 'overview')) setTimeout(() => loadPlan(cb.id), 0);
     const w = UI.tab === 'finance' ? FIN_WORLD : worldOf(cb);
     el.style.setProperty('--biz', w ? 'var(--wbiz)' : bizColor(UI.tab));
@@ -970,7 +973,9 @@
       meetings: work ? meetingsOf(b.id).filter(isUpcoming).length : 0, questions: of('questions', b.id).filter((q) => q.status === 'open').length };
     const ops = hasOps(b.id), O = ops ? opsOf(b.id) : null;
     if (O) { counts.production = O.production.filter(prodLate).length; counts.materials = O.materials.filter((x) => /out|low/i.test(x.status)).length; }
-    const subs = work ? WORK_SUBS : ops ? [...OPS_SUBS, ...SUBS.slice(1)] : SUBS;
+    const study = !work && !ops && hasStudy(b.id);
+    if (study) { const SM = studyOf(b); counts['fs-questions'] = SM?.checks?.filter((c) => !c.ok).length || 0; }
+    const subs = work ? WORK_SUBS : ops ? [...OPS_SUBS, ...SUBS.slice(1)] : study ? [...STUDY_SUBS, ...SUBS.slice(1)] : SUBS;
     const sub = subs.some(([k]) => k === (UI.sub[b.id] || 'overview')) ? (UI.sub[b.id] || 'overview') : 'overview';
     // money out: the operations sheet's own total when there is one, otherwise the business's transactions
     const spent = O && O.dash.out != null ? O.dash.out : spentOn(b.id);
@@ -997,18 +1002,23 @@
             ${mastered ? monPill(b) : ''}
             ${stored ? storePill(b) : ''}
             ${ops ? opsPill(b) : ''}
+            ${study ? studyChecksPill(b) : ''}
           </div>
         <div class="hero-actions">
           <button class="btn" data-act="add" data-type="log">${ic('clock')} Log</button>
           <button class="btn primary" data-act="add" data-type="action">${ic('plus')} Action</button>
           ${sheetUrl ? `<a class="icon-btn" href="${esc(sheetUrl)}" target="_blank" rel="noopener" title="Open the ${mastered ? 'monitoring' : 'business'} sheet" aria-label="Open the ${mastered ? 'monitoring' : 'business'} sheet">${ic('file')}</a>` : ''}
           ${ops && opsState(b.id).data?.url ? `<a class="icon-btn" href="${esc(opsState(b.id).data.url)}" target="_blank" rel="noopener" title="Open the operations sheet" aria-label="Open the operations sheet">${ic('monitor')}</a>` : ''}
+          ${study && studyState(b).data?.url ? `<a class="icon-btn" href="${esc(studyState(b).data.url)}" target="_blank" rel="noopener" title="Open the feasibility study" aria-label="Open the feasibility study">${ic('file')}</a>` : ''}
           ${mastered || stored || ops ? `<button class="icon-btn" data-act="${mastered ? 'mon-refresh' : 'store-refresh'}" title="Read the sheet${stored && ops ? 's' : ''} again" aria-label="Read the sheet again">${ic('refresh')}</button>` : ''}
           <button class="icon-btn" data-act="edit-biz" title="Edit business" aria-label="Edit business">${ic('edit')}</button>
         </div>
       </section>
-      <nav class="subtabs ${ops ? 'grouped' : ''}">${subs.map(([k, l]) => `${ops && k === 'milestones' ? '<span class="subtab-sep" aria-hidden="true"></span>' : ''}<button class="subtab ${sub === k ? 'active' : ''}" data-act="sub" data-id="${k}">${l}${counts[k] ? `<span class="c ${k === 'production' ? 'bad' : ''}">${counts[k]}</span>` : ''}</button>`).join('')}</nav>
-      ${({ overview: work ? workOverview : ops ? opsOverview : overviewView, milestones: milestonesView, actions: actionsView, decisions: decisionsView, log: logView, deps: depsView, team: teamView,
+      <nav class="subtabs ${ops || study ? 'grouped' : ''}">${subs.map(([k, l]) => `${(ops || study) && k === 'milestones' ? '<span class="subtab-sep" aria-hidden="true"></span>' : ''}<button class="subtab ${sub === k ? 'active' : ''}" data-act="sub" data-id="${k}">${l}${counts[k] ? `<span class="c ${k === 'production' || k === 'fs-questions' ? 'bad' : ''}">${counts[k]}</span>` : ''}</button>`).join('')}</nav>
+      ${({ overview: work ? workOverview : ops ? opsOverview : study ? studySummary : overviewView,
+        'fs-inputs': studyInputs, 'fs-market': (x) => (studyOf(x) ? fsTabHtml(studyOf(x).D, 'market', { top: studyHead(x) }) : studyGate(x)),
+        'fs-model': studyModel, 'fs-ops': (x) => (studyOf(x) ? fsTabHtml(studyOf(x).D, 'ops', { top: studyHead(x) }) : studyGate(x)),
+        'fs-monthly': studyMonthly, 'fs-annual': studyAnnual, 'fs-kpis': studyKpis, 'fs-brands': studyBrands, 'fs-questions': studyQuestions, 'fs-tabs': studyTabsView, milestones: milestonesView, actions: actionsView, decisions: decisionsView, log: logView, deps: depsView, team: teamView,
         meetings: meetingsView, questions: questionsView, people: peopleView, knowledge: knowledgeView, plan: planView,
         sales: opsSales, products: opsProducts, production: opsProduction, materials: opsMaterials, money: opsMoney, partners: opsPartners })[sub](b, m)}`;
   }
@@ -2625,6 +2635,372 @@
       ${rows.length ? '' : noMatch(sc)}`;
   }
 
+  /* ================= feasibility study ("sheet" on a venture): the study workbook, read live and read-only =================
+     Every figure is the workbook's own, shown as the sheet displays it. Tabs are found by their (Arabic) names and
+     rows by their labels, never by cell; a tab or row that is not there is simply left out. The study text is
+     Arabic and shown right to left; the app's own words stay English. */
+  const hasStudy = (biz) => { const b = BIZ(biz); return !!(b && b.kind !== 'job' && b.sheet && !b.ops); };
+  const STUDY_SUBS = [['overview', 'Summary'], ['fs-inputs', 'Inputs'], ['fs-market', 'Market'], ['fs-model', 'Business model'], ['fs-ops', 'Operations & costs'],
+    ['fs-monthly', 'Monthly model'], ['fs-annual', 'Statements'], ['fs-kpis', 'Indicators'], ['fs-brands', 'Brands'], ['fs-questions', 'Questions & checks'], ['fs-tabs', 'All tabs']];
+  // the study's three scenarios: its own words, an English name, and a colour (orange, blue, teal: checked for colour blindness)
+  const SCEN = [['متشائم', 'Pessimistic', 'var(--s2)'], ['متوقع', 'Expected', 'var(--s1)'], ['متفائل', 'Optimistic', 'var(--s3)']];
+  const FS_TAB = { summary: /^الملخص/, inputs: /^المدخلات/, market: /^السوق/, model: /^نموذج العمل/, ops: /^التشغيل/, monthly: /^النموذج الشهري/,
+    annual: /^القوائم/, kpis: /^المؤشرات/, sensMonthly: /^الحساسية\s*-/, checks: /^المراجعات/, questions: /أسئلة/, brandsOk: /^ب\s*-/, brandsCheck: /^ج\s*-/, brandsOut: /^د\s*-/, brandNotes: /^هـ\s*-/ };
+  const FS_LISTS = [['ok', 'brandsOk', '100% Egyptian'], ['check', 'brandsCheck', 'Under verification'], ['out', 'brandsOut', 'Excluded'], ['notes', 'brandNotes', 'Notes']];
+
+  const fsScen = () => (UI.fsScen == null ? 1 : UI.fsScen);
+  const fsTxt = (v) => String(v ?? '').trim();
+  /** a number as the sheet displays it: "-415,038" "37.5%" "-" (zero); null when it is words */
+  const fnum = (v) => {
+    const s = fsTxt(v).replace(/[−–]/g, '-');
+    if (s === '-' || s === '—') return 0;
+    if (!/^[-+]?[\d,]*\.?\d+%?$/.test(s)) return null;
+    const n = parseFloat(s.replace(/,/g, ''));
+    return /%$/.test(s) ? n / 100 : n;
+  };
+  const isNumTxt = (v) => fnum(v) != null;
+  const fsK = (v) => { const a = Math.abs(v), s = v < 0 ? '−' : ''; return a >= 1e6 ? `${s}${+(a / 1e6).toFixed(a >= 1e7 ? 0 : 1)}M` : a >= 1e3 ? `${s}${Math.round(a / 1e3)}K` : `${s}${Math.round(a)}`; };
+  const fsMoney = (v) => (v == null ? '—' : `${v < 0 ? '−' : ''}${Math.abs(Math.round(v)).toLocaleString('en-US')}`);
+
+  function studyState(b) {
+    const P = planState(b.id), id = (/\/d\/([a-zA-Z0-9_-]{20,})/.exec(b.sheet || '') || [])[1];
+    if (P.data?.url && id && !P.data.url.includes(id)) { P.data = null; P.tried = false; P.error = ''; } // the link changed: read the new study
+    if (P.modelOf !== P.data) { P.model = null; P.modelOf = P.data; }
+    return P;
+  }
+  function fsTab(D, key) { return (D?.sheets || []).find((s) => FS_TAB[key].test(fsTxt(s.title))); }
+  const fsRows = (values) => (values || []).map((r) => { const x = (r || []).map(fsTxt); while (x.length && !x[x.length - 1]) x.pop(); return x; });
+
+  /** a tab as title, note and sections: a section starts at a short one-cell row after an empty row */
+  function fsSections(values) {
+    const v = fsRows(values), out = { title: v[0]?.[0] || '', note: '', secs: [] };
+    let i = 1;
+    if (v[1] && v[1].length === 1 && v[1][0].length > 25) { out.note = v[1][0]; i = 2; }
+    let cur = null, gap = true;
+    for (; i < v.length; i++) {
+      const r = v[i];
+      if (!r.length) { gap = true; continue; }
+      if (r.length === 1 && gap && r[0].length < 80 && !/^[•·-]/.test(r[0])) { cur = { head: r[0], rows: [] }; out.secs.push(cur); }
+      else { if (!cur) { cur = { head: '', rows: [] }; out.secs.push(cur); } cur.rows.push(r); }
+      gap = false;
+    }
+    return out;
+  }
+  const fsSec = (S0, re) => S0.secs.find((s) => re.test(s.head));
+  /** the section's table: its first row is the header when it has 3+ cells and no figure in them */
+  function fsTable(sec) {
+    if (!sec || !sec.rows.length) return null;
+    const h = sec.rows[0];
+    if (h.filter(Boolean).length < 3 || h.some((c) => c && isNumTxt(c))) return null;
+    return { head: h, rows: sec.rows.slice(1) };
+  }
+  const fsRow = (rows, label) => (rows || []).find((r) => r[0] && (r[0] === label || r[0].startsWith(label)));
+  const fsVal = (T, label, sc = fsScen()) => { const r = fsRow(T?.rows, label), j = T ? T.head.indexOf(SCEN[sc][0]) : -1; return r && j >= 0 ? r[j] || '' : ''; };
+
+  /** text with its links made clickable (the link shows its site) */
+  function fsLinks(text) {
+    const s = String(text ?? ''), re = /https?:\/\/[^\s<>"']+/g;
+    let out = '', last = 0, m;
+    while ((m = re.exec(s))) {
+      const url = m[0].replace(/[).,،]+$/, '');
+      let host = url; try { host = new URL(url).hostname.replace(/^www\./, ''); } catch (e) { /* keep the raw text */ }
+      out += esc(s.slice(last, m.index)) + `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" dir="ltr" title="${esc(url)}">${esc(host)}</a>`;
+      last = m.index + url.length;
+    }
+    return out + esc(s.slice(last));
+  }
+  // the "type" column of the study: where a figure comes from
+  const FS_KIND = [[/^مصدر/, 'good', 'Source'], [/^افتراض/, 'warn', 'Assumption'], [/^من المؤسس/, 'info', 'Founder'], [/^قرار/, 'dec', 'Decision'], [/^محسوب/, '', 'Calculated'], [/تقدير/, 'warn', 'Estimate']];
+  const fsKind = (t) => { const k = FS_KIND.find(([re]) => re.test(t)); return t ? `<span class="pill ${k ? k[1] : ''}" title="${esc(k ? k[2] : t)}">${esc(t)}</span>` : ''; };
+  function fsCell(c, col, cls = '') {
+    if (!c) return `<td class="${cls}"></td>`;
+    if (/^(النوع|نوع)$/.test(col || '')) return `<td class="${cls}">${fsKind(c)}</td>`;
+    if (isNumTxt(c)) { const n = fnum(c); return `<td class="num fsn ${n < 0 ? 'neg' : ''} ${cls}" dir="ltr">${esc(c === '-' ? '—' : c)}</td>`; }
+    return `<td class="${c.length > 60 ? 'note' : ''} ${cls}">${fsLinks(c)}</td>`;
+  }
+  /** one section of a tab, as a table, a list of fields or paragraphs; filter keeps the rows it accepts */
+  function fsSecHtml(sec, filter) {
+    const T = fsTable(sec), sc = SCEN[fsScen()][0];
+    if (T) {
+      const w = Math.max(T.head.length, ...T.rows.map((r) => r.length));
+      const rows = T.rows.filter((r) => !filter || filter(r, T.head));
+      if (!rows.length) return '';
+      const on = (j) => (T.head[j] === sc ? 'sel' : '');
+      return `<div class="table-wrap"><table class="tbl fs"><thead><tr>${Array.from({ length: w }, (_, j) => `<th class="${on(j)}">${esc(T.head[j] || '')}</th>`).join('')}</tr></thead><tbody>
+        ${rows.map((r) => (r.filter(Boolean).length === 1 && r[0] && w > 2 ? `<tr class="grp"><td colspan="${w}">${esc(r[0])}</td></tr>`
+          : `<tr>${Array.from({ length: w }, (_, j) => fsCell(r[j] || '', T.head[j], on(j))).join('')}</tr>`)).join('')}
+      </tbody></table></div>`;
+    }
+    const rows = sec.rows.filter((r) => !filter || filter(r, []));
+    if (!rows.length) return '';
+    return `<div class="fs-kv">${rows.map((r) => {
+      if (r.length === 1) return /^[•·]/.test(r[0]) ? `<div class="fs-bullet">${fsLinks(r[0].replace(/^[•·]\s*/, ''))}</div>` : `<div class="fs-para">${fsLinks(r[0])}</div>`;
+      const rest = r.slice(1), nums = rest.filter(Boolean).every(isNumTxt);
+      return `<div class="fs-kvr"><div class="k">${esc(r[0])}</div><div class="v ${nums ? 'num' : ''}">${rest.map((c) => (!c ? '' : isNumTxt(c) ? `<b class="fsn ${fnum(c) < 0 ? 'neg' : ''}" dir="ltr">${esc(c === '-' ? '—' : c)}</b>`
+        : FS_KIND.some(([re]) => re.test(c)) && c.length < 30 ? fsKind(c) : `<span>${fsLinks(c)}</span>`)).join('')}</div></div>`;
+    }).join('')}</div>`;
+  }
+  function fsTabHtml(D, key, opts = {}) {
+    const t = fsTab(D, key);
+    if (!t) return `<div class="empty">This study has no such tab.</div>`;
+    const S0 = fsSections(t.values), body = S0.secs.map((s) => [s, fsSecHtml(s, opts.filter)]).filter(([, h]) => h);
+    return `${opts.top || ''}<div class="study" dir="rtl" lang="ar">${S0.note ? `<p class="fs-note">${fsLinks(S0.note)}</p>` : ''}
+      ${body.length ? body.map(([s, h]) => `<section class="card fs-card">${s.head ? `<div class="card-head"><h3>${esc(s.head)}</h3></div>` : ''}${h}</section>`).join('') : `<div class="empty" dir="ltr">${opts.filter ? 'Nothing matches these filters.' : 'This tab is empty.'}</div>`}</div>`;
+  }
+
+  /* ---- scenario switch, gate and the study model ---- */
+  const fsScenSwitch = () => `<nav class="seg fs-scen" aria-label="Scenario">${SCEN.map(([, en, c], i) => `<button class="${fsScen() === i ? 'on' : ''}" data-act="fs-scen" data-id="${i}"><i style="background:${c}"></i>${en}</button>`).join('')}</nav>`;
+  function studyHead(b, extra = '') {
+    const P = studyState(b), D = P.data;
+    return `<div class="plan-bar">${extra}<span class="spacer"></span>${P.error && D?.sheets ? `<span class="small" style="color:var(--bad)">${esc(P.error)} · showing the last copy</span>` : ''}
+      ${D?.readAt ? `<span class="small muted">read ${esc(relTime(D.readAt))}</span>` : ''}
+      ${D?.url ? `<a class="btn sm" href="${esc(D.url)}" target="_blank" rel="noopener">${ic('link')} Open the study</a>` : ''}
+      <button class="btn sm" data-act="plan-refresh" ${P.loading ? 'disabled' : ''}>${ic('refresh')} ${P.loading ? 'Reading…' : 'Refresh'}</button></div>`;
+  }
+  function studyGate(b) {
+    const P = studyState(b);
+    if (P.data?.linked === false) return `<div class="card connect"><div class="hero-icon">${ic('alert')}</div><h3>The connector sent no study</h3><p class="muted">Check the "Feasibility study" link in Edit business.</p><button class="btn primary" data-act="edit-biz">${ic('edit')} Edit business</button></div>`;
+    if (P.error && !P.data?.sheets) return `<div class="card connect"><div class="hero-icon">${ic('alert')}</div><h3>Could not read the feasibility study</h3><p class="muted">${esc(P.error)}</p><button class="btn" data-act="plan-refresh">${ic('refresh')} Try again</button></div>`;
+    return `<div class="card connect"><div class="hero-icon">${ic('cloud')}</div><h3>Reading the feasibility study…</h3><p class="muted">Every tab comes live from Google Sheets, read-only.</p></div>`;
+  }
+  function studyOf(b) {
+    const P = studyState(b), D = P.data;
+    if (!D?.sheets) return null;
+    if (P.model) return P.model;
+    const sum = fsSections(fsTab(D, 'summary')?.values);
+    const M = { D, sum, key: fsTable(fsSec(sum, /النتائج الرئيسية/)), yearly: fsTable(fsSec(sum, /صافي الربح سنويًا/)), sens: fsTable(fsSec(sum, /^الحساسية/)), basis: fsSec(sum, /أسس الدراسة/) };
+    // the checks tab: every check must read zero
+    const chk = fsSections(fsTab(D, 'checks')?.values), ct = fsTable(chk.secs[0]);
+    M.checks = ct ? ct.rows.filter((r) => r[0] && r.length > 1 && !/^إجمالي القيم/.test(r[0])).map((r) => ({ label: r[0], vals: r.slice(1), ok: r.slice(1).filter(Boolean).every((c) => fnum(c) === 0) })) : null;
+    const tot = chk.secs.flatMap((s) => s.rows).find((r) => /^إجمالي القيم/.test(r[0] || ''));
+    M.checksTotal = tot ? fnum(tot[1]) : null;
+    M.monthly = fsMonthly(D);
+    P.model = M;
+    return M;
+  }
+  function studyChecksPill(b) {
+    const P = studyState(b);
+    if (P.error && !P.data) return `<span class="pill bad" title="${esc(P.error)}">${ic('alert')} Study not read</span>`;
+    if (P.loading && !P.data) return `<span class="pill info">${ic('refresh')} Reading the study…</span>`;
+    const M = studyOf(b); if (!M?.checks) return '';
+    const bad = M.checks.filter((c) => !c.ok).length;
+    return `<button class="pill ${bad ? 'bad' : 'good'} pill-btn" data-act="sub" data-id="fs-questions" title="The study's own checks (Reviews tab): every one should read zero">${ic(bad ? 'alert' : 'check')} ${bad ? `${plural(bad, 'model check')} not zero` : 'Model checks: all zero'}</button>`;
+  }
+
+  /* ---- charts: one axis each; the table beside each holds every figure ---- */
+  /** grouped bars with negatives below a zero line: groups × series */
+  function fsBars(groups, series, aria, half) {
+    const W = half && innerWidth > 1080 ? Math.max(280, Math.round(chartW('full') / 2 - 8)) : chartW('full'), H = half ? 200 : 220, L = 50, R = 8, T = 12, B = 24;
+    const all = series.flatMap((s) => s.vals.filter((v) => v != null));
+    const hi = niceMax(Math.max(0, ...all) * 1.05 || 1), lo = Math.min(0, ...all) < 0 ? -niceMax(-Math.min(...all) * 1.05) : 0;
+    const y = (v) => T + (H - T - B) * (hi - v) / (hi - lo), gw = (W - L - R) / groups.length;
+    const bw = Math.min(26, (gw * 0.7) / series.length), gap = 2;
+    const ticks = [lo, lo / 2, 0, hi / 2, hi].filter((v, i, a) => a.indexOf(v) === i && (v !== lo / 2 || lo < 0));
+    return `<div class="legend mb">${series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}</div>
+      <div class="chart" dir="ltr"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">
+      ${ticks.map((v) => `<line class="gridline ${v === 0 ? 'zero' : ''}" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-text" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fsK(v)}</text>`).join('')}
+      ${groups.map((g, i) => {
+        const x0 = L + i * gw, start = x0 + (gw - series.length * bw - (series.length - 1) * gap) / 2;
+        return `${series.map((s, j) => {
+          const v = s.vals[i]; if (v == null || v === 0) return '';
+          const x = start + j * (bw + gap), h = Math.abs(y(v) - y(0));
+          return v > 0 ? `<path d="${barPath(x, y(v), bw, h)}" fill="${s.color}"/>` : `<path d="${barPath(x, y(0), bw, h)}" transform="translate(0 ${2 * y(0) + h}) scale(1 -1)" fill="${s.color}"/>`;
+        }).join('')}
+          <text class="axis-text" x="${x0 + gw / 2}" y="${H - 6}" text-anchor="middle">${esc(g)}</text>
+          <rect x="${x0}" y="${T}" width="${gw}" height="${H - T - B}" fill="transparent" data-tt="${esc(ttRows(g, series.map((s) => [s.name, fsMoney(s.vals[i]), s.color])))}"/>`;
+      }).join('')}</svg></div>`;
+  }
+  /** lines over the months, with a hover column per month; refs: dashed reference lines (zero is always drawn) */
+  function fsLines(labels, series, aria, refs = []) {
+    const W = chartW('full'), H = 230, L = 54, R = 10, T = 12, B = 24, n = labels.length;
+    const all = series.flatMap((s) => s.vals.filter((v) => v != null)).concat(refs.map((r) => r.v));
+    const hi = niceMax(Math.max(0, ...all) * 1.05 || 1), lo = Math.min(0, ...all) < 0 ? -niceMax(-Math.min(...all) * 1.05) : 0;
+    const x = (i) => L + (W - L - R) * (n > 1 ? i / (n - 1) : 0.5), y = (v) => T + (H - T - B) * (hi - v) / (hi - lo);
+    const ticks = [lo, 0, hi].concat(lo < 0 && hi > 0 ? [] : [(hi + lo) / 2]).filter((v, i, a) => a.indexOf(v) === i);
+    const cw = (W - L - R) / Math.max(1, n - 1);
+    const tick = (i) => { const m = /^(\d{4})-(\d{2})$/.exec(labels[i]); return m && m[2] === '07' ? `Jul ${m[1]}` : ''; };
+    return `<div class="legend mb">${series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}${refs.map((r) => `<span><i class="dash"></i>${esc(r.label)}</span>`).join('')}</div>
+      <div class="chart" dir="ltr"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">
+      ${ticks.map((v) => `<line class="gridline ${v === 0 ? 'zero' : ''}" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-text" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fsK(v)}</text>`).join('')}
+      ${refs.map((r) => `<line class="refline" x1="${L}" x2="${W - R}" y1="${y(r.v)}" y2="${y(r.v)}"/>`).join('')}
+      ${labels.map((l, i) => (tick(i) ? `<text class="axis-text" x="${x(i)}" y="${H - 6}" text-anchor="middle">${tick(i)}</text>` : '')).join('')}
+      ${series.map((s) => `<path d="${s.vals.map((v, i) => (v == null ? '' : `${i && s.vals[i - 1] != null ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`)).join('')}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>`).join('')}
+      ${labels.map((l, i) => `<g class="xcol"><line class="xh" x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${H - B}"/>${series.map((s) => (s.vals[i] == null ? '' : `<circle class="xd" cx="${x(i)}" cy="${y(s.vals[i])}" r="4" fill="${s.color}"/>`)).join('')}
+        <rect x="${x(i) - cw / 2}" y="${T}" width="${cw}" height="${H - T - B}" fill="transparent" data-tt="${esc(ttRows(i ? `Month ${i} · ${l}` : 'Before launch', series.map((s) => [s.name, fsMoney(s.vals[i]), s.color])))}"/></g>`).join('')}
+      </svg></div>`;
+  }
+
+  /* ---- Summary ---- */
+  function studySummary(b) {
+    const M = studyOf(b); if (!M) return studyGate(b);
+    const K = M.key, v = (l) => fsVal(K, l), n = (l) => fnum(v(l));
+    const limitTxt = v('مقابل حد الخسارة'), over = /يتعدى/.test(limitTxt);
+    const tile = (label, val, hint, cls = '') => kpi(label, val ? `<span dir="ltr">${esc(val)}</span>` : '—', hint, cls);
+    const tiles = K ? `<div class="grid kpis">
+      ${tile('Net profit · 5 years', v('صافي الربح في 5 سنوات'), `year 1: ${esc(v('صافي الربح — السنة 1') || '—')}`, signCls(n('صافي الربح في 5 سنوات')))}
+      ${tile('Peak funding need', v('أقصى احتياج تمويل'), esc(limitTxt ? `${over ? 'over' : 'within'} the loss limit · month ${v('الشهر الذي يحدث فيه')}` : ''), over ? 'alert' : '')}
+      ${tile('Payback month', v('شهر الاسترداد'), `first positive month: ${esc(v('أول شهر نتيجته التشغيلية موجبة') || '—')}`, n('شهر الاسترداد') == null ? 'alert' : '')}
+      ${tile('Break-even orders / month', v('نقطة التعادل'), `month 12: ${esc(v('الطلبات المسلّمة شهريًا في الشهر 12') || '—')} · margin ${esc(v('هامش الأمان') || '—')}`, (n('هامش الأمان عند الشهر 12') ?? 0) < 0 ? 'warnv' : '')}
+      ${tile('NPV', v('صافي القيمة الحالية'), `real IRR ${esc(v('معدل العائد الداخلي') || '—')}`, signCls(n('صافي القيمة الحالية')))}
+      ${tile('Free cash · end of year 5', v('الرصيد الحر آخر السنة 5'), `income tax over 5 years: ${esc(v('ضريبة الدخل في 5 سنوات') || '—')}`, signCls(n('الرصيد الحر آخر السنة 5')))}
+    </div>` : '<div class="empty">No "النتائج الرئيسية" table in the Summary tab.</div>';
+    const Y = M.yearly;
+    const chart = Y ? fsBars(Y.rows.filter((r) => r[0]).map((r, i) => `Year ${i + 1}`), SCEN.map(([ar, en, c]) => ({ name: en, color: c, vals: Y.rows.filter((r) => r[0]).map((r) => fnum(r[Y.head.indexOf(ar)])) })), 'Net profit per year, three scenarios', 1) : '';
+    const caseName = (t) => { const p = (t.match(/\d+(\.\d+)?%/) || [''])[0]; return /الأساس/.test(t) ? 'Base' : /المبيعات/.test(t) ? `Sales −${p}` : /التكاليف/.test(t) ? `Costs +${p}` : t; };
+    const sens = M.sens ? fsBars(M.sens.rows.filter((r) => r[0]).map((r) => caseName(r[0])),
+      SCEN.map(([ar, en, c]) => ({ name: en, color: c, vals: M.sens.rows.filter((r) => r[0]).map((r) => fnum(r[M.sens.head.indexOf(ar)])) })), 'Five-year net profit under each sensitivity case', 1) : '';
+    return studyHead(b, fsScenSwitch()) + tiles + `
+      ${M.sum.title ? `<div class="fs-title" dir="rtl" lang="ar"><h3>${esc(M.sum.title)}</h3>${M.sum.note ? `<p>${esc(M.sum.note)}</p>` : ''}</div>` : ''}
+      <div class="fin-grid mt">
+        ${chart ? `<div class="card span-6"><div class="card-head"><h3>Net profit per year</h3><span class="sub">EGP · constant Dec 2026 prices</span></div>${chart}</div>` : ''}
+        ${sens ? `<div class="card span-6"><div class="card-head"><h3>Sensitivity · net profit over 5 years</h3><button class="btn sm ghost" data-act="sub" data-id="fs-kpis">All indicators</button></div>${sens}</div>` : ''}
+      </div>
+      <div class="fin-grid mt">
+        ${M.basis ? `<div class="card span-6 study" dir="rtl" lang="ar"><div class="card-head"><h3>${esc(M.basis.head)}</h3></div>${fsSecHtml(M.basis)}</div>` : ''}
+        ${K ? `<div class="card span-6 study" dir="rtl" lang="ar"><div class="card-head"><h3>النتائج الرئيسية</h3></div>${fsSecHtml(fsSec(M.sum, /النتائج الرئيسية/))}</div>` : ''}
+      </div>
+      ${Y ? `<div class="fin-grid mt"><div class="card span-6 study" dir="rtl" lang="ar"><div class="card-head"><h3>صافي الربح سنويًا</h3></div>${fsSecHtml(fsSec(M.sum, /صافي الربح سنويًا/))}</div>
+        ${M.sens ? `<div class="card span-6 study" dir="rtl" lang="ar"><div class="card-head"><h3>${esc(fsSec(M.sum, /^الحساسية/).head)}</h3></div>${fsSecHtml(fsSec(M.sum, /^الحساسية/))}</div>` : ''}</div>` : ''}`;
+  }
+
+  /* ---- Inputs: every assumption with its type and source, filterable ---- */
+  function studyInputs(b) {
+    const M = studyOf(b); if (!M) return studyGate(b);
+    const t = fsTab(M.D, 'inputs'), S0 = fsSections(t?.values), sc = 'fsin', f = wfOf(sc);
+    const rows = S0.secs.flatMap((s) => (fsTable(s) ? fsTable(s).rows : s.rows));
+    const kinds = uniqOf(rows.map((r) => r[5]).filter((k) => k && k.length < 30));
+    let shown = 0, total = 0;
+    const filter = (r) => { if (!r[0]) return false; total++; const ok = (!f.kind || r[5] === f.kind) && wq(sc, r); if (ok) shown++; return ok; };
+    // the Inputs tab has its header once at the top; every section reuses it
+    const head = fsRows(t?.values).find((r) => r[0] === 'البند');
+    const secs = S0.secs.filter((s) => s.head).map((s) => ({ head: s.head, rows: [head || [], ...s.rows] }));
+    const body = secs.map((s) => [s, fsSecHtml(s, filter)]).filter(([, h]) => h);
+    const counts = Object.fromEntries(kinds.map((k) => [k, rows.filter((r) => r[5] === k).length]));
+    return studyHead(b, fsScenSwitch()) + `<div class="flex wrap mb quick-pills">${kinds.map((k) => fpill(sc, 'kind', k, `${esc(k)} · ${counts[k]}`, (FS_KIND.find(([re]) => re.test(k)) || [])[1] || '')).join('')}</div>
+      ${filterBar(sc, [['kind', 'Any type', kinds]], shown, total, 'Search inputs, sources…')}
+      <div class="study" dir="rtl" lang="ar">${S0.note ? `<p class="fs-note">${esc(S0.note)}</p>` : ''}${body.length ? body.map(([s, h]) => `<section class="card fs-card"><div class="card-head"><h3>${esc(s.head)}</h3></div>${h}</section>`).join('') : ''}</div>${body.length ? '' : noMatch(sc)}`;
+  }
+
+  /* ---- Business model: canvas, competitors, SWOT in four quadrants ---- */
+  function studyModel(b) {
+    const M = studyOf(b); if (!M) return studyGate(b);
+    const t = fsTab(M.D, 'model'); if (!t) return studyHead(b) + '<div class="empty">This study has no business model tab.</div>';
+    const S0 = fsSections(t.values);
+    const swot = S0.secs.find((s) => /SWOT/i.test(s.head)), sw = fsTable(swot);
+    const quad = sw ? `<div class="fs-swot" dir="rtl" lang="ar">${sw.head.map((h, j) => `<div class="card fs-q q${j}"><div class="card-head"><h3>${esc(h)}</h3></div><ul>${sw.rows.map((r) => r[j]).filter(Boolean).map((x) => `<li>${fsLinks(x)}</li>`).join('')}</ul></div>`).join('')}</div>` : '';
+    return studyHead(b) + `<div class="study" dir="rtl" lang="ar">${S0.note ? `<p class="fs-note">${esc(S0.note)}</p>` : ''}
+      ${S0.secs.filter((s) => s !== swot).map((s) => `<section class="card fs-card ${/Canvas/i.test(s.head) ? 'fs-canvas' : ''}"><div class="card-head"><h3>${esc(s.head)}</h3></div>${fsSecHtml(s)}</section>`).join('')}
+      ${swot ? `<div class="card-head mt"><h3>${esc(swot.head)}</h3></div>` : ''}</div>${quad}`;
+  }
+
+  /* ---- Monthly model: 60 months × 3 scenarios ---- */
+  function fsMonthly(D) {
+    const v = fsRows(fsTab(D, 'monthly')?.values);
+    const lab = v.find((r) => r[0] === 'الشهر الميلادي');
+    if (!lab) return null;
+    const months = lab.slice(1), blocks = [];
+    let cur = null;
+    v.forEach((r) => {
+      if (/^السيناريو/.test(r[0] || '') && r.length === 1) { const i = SCEN.findIndex(([ar]) => r[0].includes(ar)); cur = { i, head: r[0], rows: [] }; blocks.push(cur); return; }
+      if (cur && r.length) cur.rows.push(r);
+    });
+    const get = (blk, label) => { const r = fsRow(blk?.rows, label); return r ? months.map((_, j) => fnum(r[j + 1])) : null; };
+    return { months, blocks, get, head: v.slice(0, 6).filter((r) => r.length > 1 && r[0] !== 'الشهر الميلادي') };
+  }
+  function studyMonthly(b) {
+    const M = studyOf(b); if (!M) return studyGate(b);
+    const Mo = M.monthly;
+    if (!Mo) return studyHead(b) + '<div class="empty">No monthly model tab (row "الشهر الميلادي" not found).</div>';
+    const si = fsScen(), blk = Mo.blocks.find((x) => x.i === si) || Mo.blocks[0];
+    const cash = SCEN.map(([, en, c], i) => ({ name: en, color: c, vals: Mo.get(Mo.blocks.find((x) => x.i === i), 'الرصيد الحر التراكمي') })).filter((s) => s.vals);
+    const limit = fnum((fsRow(fsRows(fsTab(M.D, 'inputs')?.values), 'حد الخسارة') || fsRow(fsRows(fsTab(M.D, 'ops')?.values), 'حد الخسارة') || [])[1]);
+    const rev = Mo.get(blk, 'إجمالي الإيراد'), cost = Mo.get(blk, 'إجمالي التكاليف التشغيلية');
+    const short = Mo.months.filter(Boolean).length < 61;
+    const w = Mo.months.length;
+    const yearOf = (j) => { const r = fsRow(Mo.head, 'السنة'); return r ? r[j + 1] : ''; };
+    return studyHead(b, fsScenSwitch()) + `
+      ${short ? `<div class="card fs-warn">${ic('alert')} The connector read ${Mo.months.filter(Boolean).length - 1} of the 60 months. Paste the latest Code.gs into Apps Script and deploy a new version to read them all.</div>` : ''}
+      <div class="card"><div class="card-head"><h3>Cumulative free cash balance</h3><span class="sub">EGP · lowest point = peak funding need</span></div>
+        ${cash.length ? fsLines(Mo.months, cash, 'Cumulative free cash balance per month, three scenarios', limit ? [{ v: -Math.abs(limit), label: `Loss limit ${fsMoney(-Math.abs(limit))}` }] : []) : '<div class="muted small">No "الرصيد الحر التراكمي" row.</div>'}</div>
+      ${rev && cost ? `<div class="card mt"><div class="card-head"><h3>Revenue and operating costs · ${SCEN[si][1]}</h3><span class="sub">EGP per month, before depreciation</span></div>
+        ${fsLines(Mo.months, [{ name: 'Revenue (excl. VAT)', color: 'var(--s3)', vals: rev }, { name: 'Operating costs', color: 'var(--s2)', vals: cost }], `Monthly revenue and operating costs, ${SCEN[si][1]} scenario`)}</div>` : ''}
+      <div class="card mt study" dir="rtl" lang="ar"><div class="card-head"><h3>${esc(blk?.head || '')}</h3><span class="sub" dir="ltr">${w} columns · scroll sideways</span></div>
+        <div class="table-wrap fs-wide"><table class="tbl fs"><thead><tr><th>البند</th>${Mo.months.map((m, j) => `<th class="num ${yearOf(j) !== yearOf(j - 1) ? 'ys' : ''}" dir="ltr">${esc(m)}</th>`).join('')}</tr></thead><tbody>
+          ${(blk?.rows || []).map((r) => (r.length === 1 ? `<tr class="grp"><td>${esc(r[0])}</td><td colspan="${w}"></td></tr>`
+            : `<tr><td>${esc(r[0])}</td>${Mo.months.map((_, j) => { const c = r[j + 1] || ''; return c ? `<td class="num fsn ${(fnum(c) ?? 0) < 0 ? 'neg' : ''} ${yearOf(j) !== yearOf(j - 1) ? 'ys' : ''}" dir="ltr">${esc(c === '-' ? '—' : c)}</td>` : '<td></td>'; }).join('')}</tr>`)).join('')}
+        </tbody></table></div></div>`;
+  }
+
+  /* ---- Annual statements ---- */
+  function studyAnnual(b) {
+    const M = studyOf(b); if (!M) return studyGate(b);
+    const t = fsTab(M.D, 'annual'); if (!t) return studyHead(b) + '<div class="empty">This study has no annual statements tab.</div>';
+    const S0 = fsSections(t.values), si = fsScen(), sec = S0.secs.find((s) => s.head.includes(SCEN[si][0])) || S0.secs[0], T = fsTable(sec);
+    const yrs = T ? T.head.slice(1).filter((h) => /السنة/.test(h)) : [];
+    const row = (l) => { const r = fsRow(T?.rows, l); return r ? yrs.map((_, j) => fnum(r[j + 1])) : null; };
+    const series = [['إجمالي الإيراد', 'Revenue (excl. VAT)', 'var(--s3)'], ['إجمالي التكاليف التشغيلية', 'Operating costs', 'var(--s2)'], ['صافي الربح', 'Net profit', 'var(--s1)']]
+      .map(([l, name, color]) => ({ name, color, vals: row(l) })).filter((s) => s.vals);
+    return studyHead(b, fsScenSwitch()) + `${S0.note ? `<p class="fs-note study" dir="rtl" lang="ar">${esc(S0.note)}</p>` : ''}
+      ${series.length ? `<div class="card"><div class="card-head"><h3>Revenue, operating costs and net profit · ${SCEN[si][1]}</h3><span class="sub">EGP per year</span></div>${fsBars(yrs.map((_, i) => `Year ${i + 1}`), series, `Annual revenue, costs and net profit, ${SCEN[si][1]} scenario`)}</div>` : ''}
+      <div class="card mt study" dir="rtl" lang="ar"><div class="card-head"><h3>${esc(sec?.head || '')}</h3></div>${sec ? fsSecHtml(sec) : ''}</div>`;
+  }
+
+  /* ---- Indicators and sensitivity ---- */
+  function studyKpis(b) {
+    const M = studyOf(b); if (!M) return studyGate(b);
+    return fsTabHtml(M.D, 'kpis', { top: studyHead(b, fsScenSwitch()) });
+  }
+
+  /* ---- Brands: the three brand lists of the study, one table with filters ---- */
+  function studyBrands(b) {
+    const M = studyOf(b); if (!M) return studyGate(b);
+    const lists = FS_LISTS.map(([k, key, label]) => { const v = fsRows(fsTab(M.D, key)?.values); return { k, key, label, head: v[0] || [], rows: v.slice(1).filter((r) => r.length) }; });
+    const cur = lists.find((l) => l.k === UI.fsList) || lists[0];
+    const seg = `<nav class="seg">${lists.map((l) => `<button class="${l === cur ? 'on' : ''}" data-act="fs-list" data-id="${l.k}">${l.label}${l.k === 'notes' ? '' : ` · ${l.rows.length}`}</button>`).join('')}</nav>`;
+    if (cur.k === 'notes') return fsTabHtml(M.D, 'brandNotes', { top: studyHead(b, seg) });
+    const H = cur.head, col = (re) => H.findIndex((h) => re.test(h)), sc = 'fsb' + cur.k, f = wfOf(sc);
+    const cs = { sector: col(/القطاع/), prio: col(/أولوية/), size: col(/الحجم/), origin: col(/المنشأ/), status: col(/حالة/), src: col(/المصدر/) };
+    const opts = (j) => (j >= 0 ? uniqOf(cur.rows.map((r) => r[j])) : []);
+    const rows = cur.rows.filter((r) => ['sector', 'prio', 'size', 'origin'].every((k) => !f[k] || r[cs[k]] === f[k]) && wq(sc, r));
+    const bySector = Object.entries(groupBy(cur.rows, (r) => r[cs.sector] || '—')).map(([k, rs]) => [k, rs.length]).sort((a, c) => c[1] - a[1]);
+    const top = bySector[0]?.[1] || 1;
+    return studyHead(b, seg) + `<div class="fin-grid">
+        <div class="card span-4 study" dir="rtl" lang="ar"><div class="card-head"><h3>حسب القطاع</h3><span class="sub" dir="ltr">${plural(cur.rows.length, 'brand')}</span></div>
+          <div class="scroll-y tall">${bySector.map(([k, n]) => `<button class="fs-hbar ${f.sector === k ? 'sel' : ''}" data-act="wf-set" data-id="${esc(sc + ':sector:' + k)}"><span>${esc(k)}</span><i style="width:${100 * n / top}%"></i><b class="num">${n}</b></button>`).join('')}</div></div>
+        <div class="card span-8">${filterBar(sc, [['sector', 'Any sector', opts(cs.sector)], ['prio', 'Any priority', opts(cs.prio)], ['size', 'Any size', opts(cs.size)], ['origin', 'Any origin', opts(cs.origin)]], rows.length, cur.rows.length, 'Search brands, products…')}
+          ${rows.length ? `<div class="table-wrap study" dir="rtl" lang="ar"><table class="tbl fs sticky"><thead><tr>${H.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>
+            ${rows.slice(0, 400).map((r) => `<tr>${H.map((_, j) => (j === cs.src ? `<td class="nowrap">${fsLinks(r[j] || '')}</td>` : j === col(/العلامة/) ? `<td><b>${esc(r[j] || '')}</b></td>` : j === cs.status ? `<td><span class="pill ${/موثّق/.test(r[j] || '') ? 'good' : /تحقق/.test(r[j] || '') ? 'warn' : ''}">${esc(r[j] || '')}</span></td>` : `<td>${esc(r[j] || '')}</td>`)).join('')}</tr>`).join('')}
+          </tbody></table></div>` : noMatch(sc)}</div></div>`;
+  }
+
+  /* ---- Questions to ask before launch, and the model's own checks ---- */
+  function studyQuestions(b) {
+    const M = studyOf(b); if (!M) return studyGate(b);
+    const bad = (M.checks || []).filter((c) => !c.ok).length;
+    const checks = M.checks ? `<div class="card mt"><div class="card-head"><h3>Model checks</h3><span class="pill ${bad ? 'bad' : 'good'}">${ic(bad ? 'alert' : 'check')} ${bad ? `${bad} not zero` : `all ${M.checks.length} read zero`}</span></div>
+      <p class="small muted">The study's Reviews tab: each check compares two ways of reaching the same figure, so every cell should be zero.${M.checksTotal != null ? ` Sum of all checks: <b class="num">${fsMoney(M.checksTotal)}</b>.` : ''}</p>
+      <div class="table-wrap study" dir="rtl" lang="ar"><table class="tbl fs"><thead><tr><th></th><th>المراجعة</th>${SCEN.map(([ar]) => `<th class="num">${ar}</th>`).join('')}</tr></thead><tbody>
+        ${M.checks.map((c) => `<tr><td>${c.ok ? `<span class="pill good">${ic('check')}</span>` : `<span class="pill bad">${ic('alert')}</span>`}</td><td>${esc(c.label)}</td>${c.vals.slice(0, 3).map((x) => `<td class="num fsn" dir="ltr">${esc(x === '-' ? '0' : x)}</td>`).join('')}</tr>`).join('')}
+      </tbody></table></div></div>` : '';
+    return fsTabHtml(M.D, 'questions', { top: studyHead(b) }) + checks;
+  }
+
+  function studyTabsView(b) { const M = studyOf(b); if (!M) return studyGate(b); return studyHead(b) + `<div class="study-raw" dir="auto">${planTabs(M.D)}</div>`; }
+
+  /** starter samples (IDs with "_seed") of a business that has its feasibility study linked: dropped, the study replaces them */
+  function dropStudySamples() {
+    let n = 0;
+    S.businesses.filter((b) => hasStudy(b.id)).forEach((b) => {
+      Object.keys(S).forEach((k) => {
+        if (k === 'businesses' || !Array.isArray(S[k])) return;
+        const before = S[k].length;
+        S[k] = S[k].filter((x) => !(x && x.biz === b.id && /_seed/.test(String(x.id || ''))));
+        n += before - S[k].length;
+      });
+    });
+    return n;
+  }
+
   /* ---------------- charts ---------------- */
   // Bar with 4px rounded data-end, square at the baseline.
   function barPath(x, y, w, h, r = 4) {
@@ -3247,6 +3623,8 @@
       }
       case 'plan-sub': UI.planSub = id; renderContent(); break;
       case 'plan-refresh': loadPlan(UI.tab, true); break;
+      case 'fs-scen': UI.fsScen = +id; renderContent(); break;
+      case 'fs-list': UI.fsList = id; renderContent(); break;
       case 'mon-refresh': loadMonitor(UI.tab, true); break;
       case 'mon-checks': monChecks(UI.tab); break;
       case 'store-refresh': if (isStored(UI.tab)) loadStore(UI.tab, true); if (hasOps(UI.tab)) loadOps(UI.tab, true); break;

@@ -245,7 +245,7 @@ function readFin_() {
 }
 
 // ------------------------------------------------------------------ plan sheets (read-only)
-const PLAN_MAX_ROWS = 600, PLAN_MAX_COLS = 30, STORE_MAX_ROWS = 3000;
+const PLAN_MAX_ROWS = 600, PLAN_MAX_COLS = 64, STORE_MAX_ROWS = 3000;
 // the business-sheet tabs the app writes, and the ID header in column A of each (as in the app's STORE_TABS)
 const STORE_TABS = { Milestones: 'Milestone ID', Actions: 'Action ID', Decisions: 'Decision ID', Log: 'Log ID', Dependencies: 'Dependency ID',
   Risks: 'Risk ID', People: 'Person ID', Transactions: 'Transaction ID', History: 'History ID' };
