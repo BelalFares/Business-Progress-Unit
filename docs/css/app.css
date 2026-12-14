@@ -1694,14 +1694,43 @@ button.sz:hover { box-shadow: 0 0 0 2px color-mix(in srgb, var(--biz, var(--acce
 .fs-sectors .fs-hbar { grid-template-columns: minmax(0, 1fr) 56px 26px; }
 @media (max-width: 1080px) { .fs-sectors .scroll-y.tall { max-height: 220px; } }
 
-/* businesses on hold: a folded group under the active ones */
+/* businesses on hold: a folded shelf under the active ones */
 .held-group { margin-top: 4px; }
-.nav-label.held-toggle { width: 100%; border: 0; background: transparent; cursor: pointer; border-radius: var(--radius-sm); font-family: inherit; }
+.nav-label.held-toggle { width: 100%; border: 0; background: transparent; cursor: pointer; border-radius: var(--radius-sm); font-family: inherit; gap: 8px; transition: background .15s, color .15s; }
 .nav-label.held-toggle:hover { color: var(--text-primary); background: var(--surface-2); }
-.nav-label.held-toggle span { display: inline-flex; align-items: center; gap: 5px; }
-.nav-label.held-toggle svg { width: 11px; height: 11px; }
-.nav-item .chip.held { filter: grayscale(1); opacity: .55; }
-.nav-item:has(.chip.held) .name { opacity: .7; }
-.held-note { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; padding: 10px 14px; border-radius: var(--radius-sm);
-  background: var(--warn-soft, var(--surface-2)); color: var(--text-secondary); font-size: 13px; }
-.held-note svg { width: 16px; height: 16px; flex: none; }
+.nav-label.held-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.nav-label.held-toggle > span:first-child { flex: 1; text-align: left; }
+.held-stack { display: inline-flex; }
+.held-stack i { width: 16px; height: 16px; border-radius: 5px; display: grid; place-items: center; overflow: hidden; margin-left: -5px;
+  background: var(--c); color: #fff; font: 700 8.5px/1 inherit; font-style: normal; letter-spacing: 0; filter: saturate(.25); box-shadow: 0 0 0 2px var(--surface-1); }
+.held-stack i:first-child { margin-left: 0; }
+.held-stack i svg { width: 9px; height: 9px; }
+.held-stack i.has-logo { background: #fff; }
+.held-stack i img { width: 100%; height: 100%; object-fit: contain; }
+.held-chev { display: inline-grid; transition: transform .2s ease; transform: rotate(-90deg); }
+.held-chev svg { width: 12px; height: 12px; }
+.held-group.open .held-chev { transform: rotate(90deg); }
+.nav-item .chip.held { filter: saturate(.25); opacity: .7; position: relative; overflow: visible; transition: filter .2s, opacity .2s; }
+.nav-item .chip.held::after { content: ""; position: absolute; right: -3px; bottom: -3px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--surface-1) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M3.6 2.8v4.4M6.4 2.8v4.4' stroke='%238a909b' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") center/10px; box-shadow: 0 0 0 1px var(--border); }
+.nav-item:hover .chip.held, .nav-item.active .chip.held { filter: none; opacity: 1; }
+.nav-item:has(.chip.held) .name { color: var(--text-secondary); }
+
+/* a paused business: the banner drains of colour, its motif stands still */
+.hero.wh.held { grid-template-areas: "id actions" "meta meta" "band band"; }
+.hero.wh.held .wh-art, .hero.wh.held .wh-logo { filter: grayscale(.85); }
+.hero.wh.held .wh-art { opacity: .5; }
+.hero.wh.held .wh-art * { animation-play-state: paused !important; }
+.app[data-world] .hero.wh.held { background: linear-gradient(118deg, color-mix(in oklab, var(--wa) 38%, #59606c) 0%, color-mix(in oklab, var(--wa) 22%, #2b3038) 100%);
+  box-shadow: 0 2px 6px -2px rgba(0,0,0,.18); transition: background .5s; }
+.held-band { grid-area: band; position: relative; z-index: 1; display: flex; align-items: center; gap: 12px; margin: 2px -8px -6px; padding: 10px 10px 10px 12px;
+  border-radius: 14px; background: var(--surface-2); border: 1px solid var(--border); }
+.app[data-world] .held-band { background: color-mix(in srgb, var(--wink) 10%, transparent); border-color: color-mix(in srgb, var(--wink) 20%, transparent); backdrop-filter: blur(8px); }
+.held-mark { width: 32px; height: 32px; flex: none; border-radius: 10px; display: grid; place-items: center; background: var(--surface-3); color: var(--text-secondary); }
+.app[data-world] .held-mark { background: color-mix(in srgb, var(--wink) 16%, transparent); color: var(--wink); }
+.held-mark svg { width: 15px; height: 15px; }
+.held-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.held-text b { font-size: 13.5px; font-weight: 650; }
+.held-text small { font-size: 12px; opacity: .78; }
+@media (max-width: 560px) { .held-band { flex-wrap: wrap; } .held-band .btn { width: 100%; justify-content: center; } }
+@media (prefers-reduced-motion: reduce) { .held-chev, .nav-item .chip.held { transition: none; } }

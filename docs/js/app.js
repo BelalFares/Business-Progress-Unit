@@ -639,7 +639,9 @@
     // held businesses fold away; the open one stays visible
     const heldOpen = UI.heldOpen || held.some((b) => b.id === UI.tab);
     const heldNav = held.length ? `<div class="nav-group held-group ${heldOpen ? 'open' : ''}">
-        <button class="nav-label held-toggle" data-act="held-toggle" aria-expanded="${heldOpen}" title="${heldOpen ? 'Fold away' : 'Show'} the businesses on hold"><span>${ic('pause')}On hold</span><em>${held.length}</em></button>
+        <button class="nav-label held-toggle" data-act="held-toggle" aria-expanded="${heldOpen}" title="${heldOpen ? 'Fold away' : 'Show'} the businesses on hold"><span>On hold</span>
+          <span class="held-stack" aria-hidden="true">${heldOpen ? '' : held.slice(0, 4).map((b) => { const mk = bizMark(b); return `<i class="${mk.cls}" style="--c:${tabColor(b)}">${mk.html}</i>`; }).join('')}</span>
+          <em>${held.length}</em><span class="held-chev">${ic('chevron')}</span></button>
         ${heldOpen ? held.map(navOf).join('') : ''}
       </div>` : '';
     const fu = finUsed(), alerts = finAlerts();
@@ -1007,7 +1009,7 @@
     const mastered = isMastered(b.id), stored = isStored(b.id);
     const sheetUrl = mastered ? monState(b.id).data?.url : stored ? storeState(b.id).data?.url : '';
     return `
-      <section class="card hero wh ${worldOf(b) ? 'in-world' : ''}">
+      <section class="card hero wh ${worldOf(b) ? 'in-world' : ''} ${b.hold ? 'held' : ''}">
         ${worldOf(b)?.w ? `<div class="wh-art">${worldArt(worldOf(b).w)}</div>` : ''}
         <div class="wh-id">
           ${(() => { const mk = bizMark(b), bg = mk.cls && /^#[0-9a-f]{3,8}$/i.test(b.logoBg || '') ? `;background:${b.logoBg}` : ''; return `<span class="wh-logo ${mk.cls}" style="--c:${tabColor(b)}${bg}">${mk.html}</span>`; })()}
@@ -1019,7 +1021,7 @@
         </div>
           <div class="hero-meta">
             <span class="pill ${hc}" title="Health score ${m.health}/100">${ic(hc === 'good' ? 'check' : 'alert')} ${hl} · ${m.health}</span>
-            ${b.hold ? `<span class="pill warn">${ic('pause')} On hold${b.holdSince ? ` since ${fmtDate(b.holdSince)}` : ''}</span>` : `<span class="pill">${esc(b.status)}</span>`}
+            <span class="pill">${esc(b.status)}</span>
             ${b.partner ? `<span class="pill">${ic('users')} ${esc(b.partner)} · ${b.share === '' || b.share == null ? 'share to be agreed' : `my share ${b.share}%`}</span>` : ''}
             <span class="pill">${ic('flag')} ${heroNext(b, m)}</span>
             <span class="pill" title="Logged and timed this week">${ic('clock')} ${fmtMin(m.weekMin)} this week</span>
@@ -1036,12 +1038,14 @@
           ${ops && opsState(b.id).data?.url ? `<a class="icon-btn" href="${esc(opsState(b.id).data.url)}" target="_blank" rel="noopener" title="Open the operations sheet" aria-label="Open the operations sheet">${ic('monitor')}</a>` : ''}
           ${study && studyState(b).data?.url ? `<a class="icon-btn" href="${esc(studyState(b).data.url)}" target="_blank" rel="noopener" title="Open the feasibility study" aria-label="Open the feasibility study">${ic('file')}</a>` : ''}
           ${mastered || stored || ops ? `<button class="icon-btn" data-act="${mastered ? 'mon-refresh' : 'store-refresh'}" title="Read the sheet${stored && ops ? 's' : ''} again" aria-label="Read the sheet again">${ic('refresh')}</button>` : ''}
-          ${b.hold ? `<button class="btn" data-act="hold" title="Bring ${esc(b.short || b.name)} back among the active businesses">${ic('play')} Reactivate</button>`
-            : `<button class="icon-btn" data-act="hold" title="Put on hold: folds it away in the sidebar until you reactivate it" aria-label="Put on hold">${ic('pause')}</button>`}
+          ${b.hold ? '' : `<button class="icon-btn" data-act="hold" title="Put on hold: folds it away in the sidebar until you reactivate it" aria-label="Put on hold">${ic('pause')}</button>`}
           <button class="icon-btn" data-act="edit-biz" title="Edit business" aria-label="Edit business">${ic('edit')}</button>
         </div>
+        ${b.hold ? (() => { const d = b.holdSince ? Math.max(0, Math.round((new Date(todayISO()) - new Date(b.holdSince)) / 864e5)) : null;
+          return `<div class="held-band"><span class="held-mark">${ic('pause')}</span>
+            <span class="held-text"><b>On hold${b.holdSince ? ` since ${fmtDate(b.holdSince)}` : ''}</b><small>${d ? `Paused for ${d} day${d === 1 ? '' : 's'}. ` : ''}Everything is kept as it was.</small></span>
+            <button class="btn primary" data-act="hold">${ic('play')} Reactivate</button></div>`; })() : ''}
       </section>
-      ${b.hold ? `<div class="held-note">${ic('pause')}<span><b>On hold.</b> Everything is kept as it was; it stays folded away in the sidebar and out of the timer until you reactivate it.</span></div>` : ''}
       <nav class="subtabs ${ops || study ? 'grouped' : ''}">${subs.map(([k, l]) => `${(ops || study) && k === 'milestones' ? '<span class="subtab-sep" aria-hidden="true"></span>' : ''}<button class="subtab ${sub === k ? 'active' : ''}" data-act="sub" data-id="${k}">${l}${counts[k] ? `<span class="c ${k === 'production' || k === 'fs-questions' ? 'bad' : ''}">${counts[k]}</span>` : ''}</button>`).join('')}</nav>
       ${({ overview: work ? workOverview : ops ? opsOverview : study ? studySummary : overviewView,
         'fs-inputs': studyInputs, 'fs-market': (x) => (studyOf(x) ? fsTabHtml(studyOf(x).D, 'market', { top: studyHead(x) }) : studyGate(x)),
