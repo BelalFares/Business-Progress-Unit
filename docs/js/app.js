@@ -698,6 +698,15 @@
   }
   setInterval(() => { if (S.timer.running) { const c = $('#clock'); if (c) c.textContent = clockText(); } }, 1000);
 
+  /** a tab bar wider than the page: fade the edge that hides tabs (and, on a new page, bring the open tab into view) */
+  function tabEdges(nav, reveal) {
+    if (!nav) return;
+    if (reveal) { const a = $('.subtab.active', nav); if (a && (a.offsetLeft < nav.scrollLeft || a.offsetLeft + a.offsetWidth > nav.scrollLeft + nav.clientWidth)) nav.scrollLeft = a.offsetLeft - 24; }
+    nav.classList.toggle('more-l', nav.scrollLeft > 2);
+    nav.classList.toggle('more-r', nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 2);
+    if (!nav.dataset.edges) { nav.dataset.edges = '1'; nav.addEventListener('scroll', () => tabEdges(nav), { passive: true });
+      nav.addEventListener('wheel', (e) => { if (nav.scrollWidth <= nav.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; nav.scrollLeft += e.deltaY; e.preventDefault(); }, { passive: false }); }
+  }
   function renderContent() {
     const el = $('#content');
     if (UI.tab !== 'finance' && !BIZ(UI.tab)) UI.tab = S.businesses.length ? S.businesses[0].id : 'finance';
@@ -715,6 +724,7 @@
     applyWorld();
     if (UI.lastTab !== UI.tab) { $('.hero.wh', el)?.classList.add('enter'); UI.lastTab = UI.tab; }
     if (masked()) dressMasks(el);
+    tabEdges($('.subtabs', el), true);
     bindDnD();
     $('.app').classList.remove('still'); updateStill(); // the new hero starts in motion, unless it is out of view
   }
@@ -2725,10 +2735,12 @@
       const w = Math.max(T.head.length, ...T.rows.map((r) => r.length));
       const rows = T.rows.filter((r) => !filter || filter(r, T.head));
       if (!rows.length) return '';
-      const on = (j) => (T.head[j] === sc ? 'sel' : '');
+      const sj = SCEN.map(([ar]) => T.head.indexOf(ar)).filter((j) => j >= 0);
+      const multi = (r) => sj.filter((j) => r[j]).length >= Math.min(2, sj.length);
+      let row = null; const on = (j) => (T.head[j] === sc && (!row || multi(row)) ? 'sel' : '');
       return `<div class="table-wrap"><table class="tbl fs"><thead><tr>${Array.from({ length: w }, (_, j) => `<th class="${on(j)}">${esc(T.head[j] || '')}</th>`).join('')}</tr></thead><tbody>
         ${rows.map((r) => (r.filter(Boolean).length === 1 && r[0] && w > 2 ? `<tr class="grp"><td colspan="${w}">${esc(r[0])}</td></tr>`
-          : `<tr>${Array.from({ length: w }, (_, j) => fsCell(r[j] || '', T.head[j], on(j))).join('')}</tr>`)).join('')}
+          : (row = r, `<tr>${Array.from({ length: w }, (_, j) => fsCell(r[j] || '', T.head[j], on(j))).join('')}</tr>`))).join('')}
       </tbody></table></div>`;
     }
     const rows = sec.rows.filter((r) => !filter || filter(r, []));
@@ -2795,7 +2807,8 @@
     const hi = niceMax(Math.max(0, ...all) * 1.05 || 1), lo = Math.min(0, ...all) < 0 ? -niceMax(-Math.min(...all) * 1.05) : 0;
     const y = (v) => T + (H - T - B) * (hi - v) / (hi - lo), gw = (W - L - R) / groups.length;
     const bw = Math.min(26, (gw * 0.7) / series.length), gap = 2;
-    const ticks = [lo, lo / 2, 0, hi / 2, hi].filter((v, i, a) => a.indexOf(v) === i && (v !== lo / 2 || lo < 0));
+    // a half-way tick only on a side long enough to hold it, so labels never crowd the zero line
+    const ticks = [lo, -lo >= hi * 0.6 ? lo / 2 : 0, 0, hi >= -lo * 0.6 ? hi / 2 : 0, hi].filter((v, i, a) => a.indexOf(v) === i);
     return `<div class="legend mb">${series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}</div>
       <div class="chart" dir="ltr"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">
       ${ticks.map((v) => `<line class="gridline ${v === 0 ? 'zero' : ''}" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-text" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fsK(v)}</text>`).join('')}
@@ -2831,36 +2844,64 @@
   }
 
   /* ---- Summary ---- */
+  /* ---- Summary: the study's question first (does it stay within the money?), then the three scenarios side by side ---- */
+  /** the study's money limits: the loss limit and all funding available (Inputs / Operations & costs) */
+  function fsLimits(D) {
+    const rows = [...fsRows(fsTab(D, 'inputs')?.values), ...fsRows(fsTab(D, 'ops')?.values)];
+    const val = (re) => { const r = rows.find((x) => re.test(x[0] || '') && fnum(x[1]) != null); return r ? fnum(r[1]) : null; };
+    const parts = rows.filter((x) => /^تمويل:/.test(x[0] || '') && fnum(x[1]) != null).reduce((s, x) => s + fnum(x[1]), 0);
+    return { limit: val(/^حد الخسارة/), funding: val(/^إجمالي التمويل المتاح/) || parts || null };
+  }
+  /** each scenario's peak funding need on one scale, against the loss limit and all the funding there is */
+  function fsFunding(M, L) {
+    const K = M.key, peaks = SCEN.map((_, i) => fnum(fsVal(K, 'أقصى احتياج تمويل', i)));
+    if (!peaks.some((p) => p != null)) return '';
+    const top = Math.max(L.funding || 0, L.limit || 0, ...peaks.filter((p) => p != null)) * 1.08;
+    const pc = (v) => `${(100 * v / top).toFixed(2)}%`;
+    const mark = (v, label, cls) => (v ? `<div class="fg-mark ${cls}" style="left:${pc(v)}"><span>${label} <b class="num">${fsMoney(v)}</b></span></div>` : '');
+    return `<div class="card fs-fund"><div class="card-head"><h3>Peak funding need</h3><span class="sub">The most cash in before the business pays for itself, in EGP</span></div>
+      <div class="fg" dir="ltr">
+        <div class="fg-scale" aria-hidden="true">${L.limit ? `<i class="z-ok" style="width:${pc(L.limit)}"></i>` : ''}${L.funding && L.limit ? `<i class="z-res" style="left:${pc(L.limit)};width:${pc(L.funding - L.limit)}"></i>` : ''}${L.funding ? `<i class="z-out" style="left:${pc(L.funding)}"></i>` : ''}
+          ${mark(L.limit, 'Loss limit', 'm-limit')}${mark(L.funding, 'All funding', 'm-fund')}</div>
+        ${SCEN.map(([, en, c], i) => { const p = peaks[i]; if (p == null) return ''; const when = fsVal(K, 'الشهر الذي يحدث فيه', i);
+          const st = L.funding && p > L.funding ? ['bad', 'more than all the funding'] : L.limit && p > L.limit ? ['warn', 'over the loss limit'] : ['good', 'within the loss limit'];
+          return `<button class="fg-row ${fsScen() === i ? 'on' : ''}" data-act="fs-scen" data-id="${i}" data-tt="${esc(ttRows(en, [['Peak funding need', fsMoney(p), c], ['Reached in month', when || '—'], ['Loss limit', fsMoney(L.limit)], ['All funding', fsMoney(L.funding)]]))}">
+            <span class="fg-name">${en}</span><span class="fg-track"><i style="width:${pc(p)};background:${c}"></i></span>
+            <span class="fg-val"><b class="num">${fsMoney(p)}</b><small class="${st[0]}">${ic(st[0] === 'good' ? 'check' : 'alert')} ${st[1]}</small></span></button>`; }).join('')}
+      </div></div>`;
+  }
   function studySummary(b) {
     const M = studyOf(b); if (!M) return studyGate(b);
-    const K = M.key, v = (l) => fsVal(K, l), n = (l) => fnum(v(l));
-    const limitTxt = v('مقابل حد الخسارة'), over = /يتعدى/.test(limitTxt);
-    const tile = (label, val, hint, cls = '') => kpi(label, val ? `<span dir="ltr">${esc(val)}</span>` : '—', hint, cls);
-    const tiles = K ? `<div class="grid kpis">
-      ${tile('Net profit · 5 years', v('صافي الربح في 5 سنوات'), `year 1: ${esc(v('صافي الربح — السنة 1') || '—')}`, signCls(n('صافي الربح في 5 سنوات')))}
-      ${tile('Peak funding need', v('أقصى احتياج تمويل'), esc(limitTxt ? `${over ? 'over' : 'within'} the loss limit · month ${v('الشهر الذي يحدث فيه')}` : ''), over ? 'alert' : '')}
-      ${tile('Payback month', v('شهر الاسترداد'), `first positive month: ${esc(v('أول شهر نتيجته التشغيلية موجبة') || '—')}`, n('شهر الاسترداد') == null ? 'alert' : '')}
-      ${tile('Break-even orders / month', v('نقطة التعادل'), `month 12: ${esc(v('الطلبات المسلّمة شهريًا في الشهر 12') || '—')} · margin ${esc(v('هامش الأمان') || '—')}`, (n('هامش الأمان عند الشهر 12') ?? 0) < 0 ? 'warnv' : '')}
-      ${tile('NPV', v('صافي القيمة الحالية'), `real IRR ${esc(v('معدل العائد الداخلي') || '—')}`, signCls(n('صافي القيمة الحالية')))}
-      ${tile('Free cash · end of year 5', v('الرصيد الحر آخر السنة 5'), `income tax over 5 years: ${esc(v('ضريبة الدخل في 5 سنوات') || '—')}`, signCls(n('الرصيد الحر آخر السنة 5')))}
-    </div>` : '<div class="empty">No "النتائج الرئيسية" table in the Summary tab.</div>';
+    const K = M.key, L = fsLimits(M.D);
+    // one column per scenario: the figures a funding decision turns on, in the sheet's own words and numbers
+    const cell = (label, i) => fsVal(K, label, i);
+    const shown = (t) => (t === '' ? '—' : isNumTxt(t) ? `<span class="num" dir="ltr">${esc(t)}</span>` : `<span dir="rtl" lang="ar">${esc(t)}</span>`);
+    const ROWS = [['Net profit, year 1', 'صافي الربح — السنة 1'], ['First month in profit', 'أول شهر نتيجته التشغيلية موجبة'], ['Payback month', 'شهر الاسترداد'],
+      ['Break-even, orders a month', 'نقطة التعادل'], ['Orders a month at month 12', 'الطلبات المسلّمة شهريًا في الشهر 12'], ['NPV', 'صافي القيمة الحالية'], ['Real IRR', 'معدل العائد الداخلي'], ['Free cash, end of year 5', 'الرصيد الحر آخر السنة 5']];
+    const board = K ? `<div class="fs-board">${SCEN.map(([, en, c], i) => {
+      const net = cell('صافي الربح في 5 سنوات', i), nn = fnum(net);
+      return `<button class="fs-sc ${fsScen() === i ? 'on' : ''}" data-act="fs-scen" data-id="${i}" style="--sc:${c}" aria-pressed="${fsScen() === i}">
+        <span class="sc-name"><i></i>${en}</span>
+        <span class="sc-big num ${nn < 0 ? 'neg' : ''}" dir="ltr">${esc(net || '—')}</span><span class="sc-cap">net profit over 5 years</span>
+        <span class="sc-rows">${ROWS.map(([l, ar]) => { const t = cell(ar, i); return `<span class="sc-r"><span>${l}</span><b class="${(fnum(t) ?? 0) < 0 ? 'neg' : ''}">${shown(t)}</b></span>`; }).join('')}</span></button>`;
+    }).join('')}</div>` : '<div class="empty">The Summary tab has no "النتائج الرئيسية" table.</div>';
     const Y = M.yearly;
-    const chart = Y ? fsBars(Y.rows.filter((r) => r[0]).map((r, i) => `Year ${i + 1}`), SCEN.map(([ar, en, c]) => ({ name: en, color: c, vals: Y.rows.filter((r) => r[0]).map((r) => fnum(r[Y.head.indexOf(ar)])) })), 'Net profit per year, three scenarios', 1) : '';
-    const caseName = (t) => { const p = (t.match(/\d+(\.\d+)?%/) || [''])[0]; return /الأساس/.test(t) ? 'Base' : /المبيعات/.test(t) ? `Sales −${p}` : /التكاليف/.test(t) ? `Costs +${p}` : t; };
+    const yrs = Y ? Y.rows.filter((r) => r[0]) : [];
+    const chart = Y ? fsBars(yrs.map((r, i) => `Year ${i + 1}`), SCEN.map(([ar, en, c]) => ({ name: en, color: c, vals: yrs.map((r) => fnum(r[Y.head.indexOf(ar)])) })), 'Net profit per year, three scenarios', 1) : '';
+    const caseName = (t) => { const p = (t.match(/\d+(\.\d+)?%/) || [''])[0]; return /الأساس/.test(t) ? 'As planned' : /المبيعات/.test(t) ? `Sales ${p} lower` : /التكاليف/.test(t) ? `Costs ${p} higher` : t; };
     const sens = M.sens ? fsBars(M.sens.rows.filter((r) => r[0]).map((r) => caseName(r[0])),
-      SCEN.map(([ar, en, c]) => ({ name: en, color: c, vals: M.sens.rows.filter((r) => r[0]).map((r) => fnum(r[M.sens.head.indexOf(ar)])) })), 'Five-year net profit under each sensitivity case', 1) : '';
-    return studyHead(b, fsScenSwitch()) + tiles + `
-      ${M.sum.title ? `<div class="fs-title" dir="rtl" lang="ar"><h3>${esc(M.sum.title)}</h3>${M.sum.note ? `<p>${esc(M.sum.note)}</p>` : ''}</div>` : ''}
+      SCEN.map(([ar, en, c]) => ({ name: en, color: c, vals: M.sens.rows.filter((r) => r[0]).map((r) => fnum(r[M.sens.head.indexOf(ar)])) })), 'Five-year net profit if sales are lower or costs higher', 1) : '';
+    const keySec = fsSec(M.sum, /النتائج الرئيسية/), ySec = fsSec(M.sum, /صافي الربح سنويًا/), sSec = fsSec(M.sum, /^الحساسية/);
+    return studyHead(b, M.sum.title ? `<div class="fs-doc" dir="rtl" lang="ar" title="${esc(M.sum.note)}">${esc(M.sum.title)}</div>` : '') + `
+      ${fsFunding(M, L)}
+      ${board}
       <div class="fin-grid mt">
-        ${chart ? `<div class="card span-6"><div class="card-head"><h3>Net profit per year</h3><span class="sub">EGP · constant Dec 2026 prices</span></div>${chart}</div>` : ''}
-        ${sens ? `<div class="card span-6"><div class="card-head"><h3>Sensitivity · net profit over 5 years</h3><button class="btn sm ghost" data-act="sub" data-id="fs-kpis">All indicators</button></div>${sens}</div>` : ''}
+        ${chart ? `<div class="card span-6"><div class="card-head"><h3>Net profit per year</h3><span class="sub">EGP, at December 2026 prices</span></div>${chart}</div>` : ''}
+        ${sens ? `<div class="card span-6"><div class="card-head"><h3>What if sales fall or costs rise</h3><button class="btn sm ghost" data-act="sub" data-id="fs-kpis">All indicators</button></div>${sens}</div>` : ''}
       </div>
-      <div class="fin-grid mt">
-        ${M.basis ? `<div class="card span-6 study" dir="rtl" lang="ar"><div class="card-head"><h3>${esc(M.basis.head)}</h3></div>${fsSecHtml(M.basis)}</div>` : ''}
-        ${K ? `<div class="card span-6 study" dir="rtl" lang="ar"><div class="card-head"><h3>النتائج الرئيسية</h3></div>${fsSecHtml(fsSec(M.sum, /النتائج الرئيسية/))}</div>` : ''}
-      </div>
-      ${Y ? `<div class="fin-grid mt"><div class="card span-6 study" dir="rtl" lang="ar"><div class="card-head"><h3>صافي الربح سنويًا</h3></div>${fsSecHtml(fsSec(M.sum, /صافي الربح سنويًا/))}</div>
-        ${M.sens ? `<div class="card span-6 study" dir="rtl" lang="ar"><div class="card-head"><h3>${esc(fsSec(M.sum, /^الحساسية/).head)}</h3></div>${fsSecHtml(fsSec(M.sum, /^الحساسية/))}</div>` : ''}</div>` : ''}`;
+      ${M.basis ? `<section class="card mt study" dir="rtl" lang="ar"><div class="card-head"><h3>${esc(M.basis.head)}</h3></div><div class="fs-basis">${fsSecHtml(M.basis)}</div></section>` : ''}
+      ${keySec || ySec || sSec ? `<details class="card mt fs-more"><summary>${ic('chevron')} The study's tables, as in the sheet</summary>
+        <div class="study" dir="rtl" lang="ar">${[keySec, ySec, sSec].filter(Boolean).map((s) => `<h4>${esc(s.head)}</h4>${fsSecHtml(s)}`).join('')}</div></details>` : ''}`;
   }
 
   /* ---- Inputs: every assumption with its type and source, filterable ---- */
