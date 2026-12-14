@@ -2722,6 +2722,7 @@
   // the "type" column of the study: where a figure comes from
   const FS_KIND = [[/^مصدر/, 'good', 'Source'], [/^افتراض/, 'warn', 'Assumption'], [/^من المؤسس/, 'info', 'Founder'], [/^قرار/, 'dec', 'Decision'], [/^محسوب/, '', 'Calculated'], [/تقدير/, 'warn', 'Estimate']];
   const fsKind = (t) => { const k = FS_KIND.find(([re]) => re.test(t)); return t ? `<span class="pill ${k ? k[1] : ''}" title="${esc(k ? k[2] : t)}">${esc(t)}</span>` : ''; };
+  const FS_TOT = /^(ال)?(إجمالي|مجموع)/;
   function fsCell(c, col, cls = '') {
     if (!c) return `<td class="${cls}"></td>`;
     if (/^(النوع|نوع)$/.test(col || '')) return `<td class="${cls}">${fsKind(c)}</td>`;
@@ -2737,10 +2738,10 @@
       if (!rows.length) return '';
       const sj = SCEN.map(([ar]) => T.head.indexOf(ar)).filter((j) => j >= 0);
       const multi = (r) => sj.filter((j) => r[j]).length >= Math.min(2, sj.length);
-      let row = null; const on = (j) => (T.head[j] === sc && (!row || multi(row)) ? 'sel' : '');
+      let row = null; const on = (j) => (T.head[j] === sc && (!row || multi(row)) ? 'sel' : '') + (FS_TOT.test(T.head[j] || '') ? ' totc' : '');
       return `<div class="table-wrap"><table class="tbl fs"><thead><tr>${Array.from({ length: w }, (_, j) => `<th class="${on(j)}">${esc(T.head[j] || '')}</th>`).join('')}</tr></thead><tbody>
         ${rows.map((r) => (r.filter(Boolean).length === 1 && r[0] && w > 2 ? `<tr class="grp"><td colspan="${w}">${esc(r[0])}</td></tr>`
-          : (row = r, `<tr>${Array.from({ length: w }, (_, j) => fsCell(r[j] || '', T.head[j], on(j))).join('')}</tr>`))).join('')}
+          : (row = r, `<tr class="${FS_TOT.test(r[0] || '') ? 'tot' : ''}">${Array.from({ length: w }, (_, j) => fsCell(r[j] || '', T.head[j], on(j))).join('')}</tr>`))).join('')}
       </tbody></table></div>`;
     }
     const rows = sec.rows.filter((r) => !filter || filter(r, []));
@@ -2808,7 +2809,7 @@
     const y = (v) => T + (H - T - B) * (hi - v) / (hi - lo), gw = (W - L - R) / groups.length;
     const bw = Math.min(26, (gw * 0.7) / series.length), gap = 2;
     // a half-way tick only on a side long enough to hold it, so labels never crowd the zero line
-    const ticks = [lo, -lo >= hi * 0.6 ? lo / 2 : 0, 0, hi >= -lo * 0.6 ? hi / 2 : 0, hi].filter((v, i, a) => a.indexOf(v) === i);
+    const ticks = [lo, -lo >= hi * 0.6 ? lo / 2 : 0, 0, hi >= -lo * 0.6 ? hi / 2 : 0, hi].filter((v, i, a) => a.indexOf(v) === i && (v === 0 || Math.abs(v) >= (hi - lo) * 0.12));
     return `<div class="legend mb">${series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}</div>
       <div class="chart" dir="ltr"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">
       ${ticks.map((v) => `<line class="gridline ${v === 0 ? 'zero' : ''}" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-text" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fsK(v)}</text>`).join('')}
@@ -3006,11 +3007,11 @@
     const bySector = Object.entries(groupBy(cur.rows, (r) => r[cs.sector] || '—')).map(([k, rs]) => [k, rs.length]).sort((a, c) => c[1] - a[1]);
     const top = bySector[0]?.[1] || 1;
     return studyHead(b, seg) + `<div class="fin-grid">
-        <div class="card span-4 study" dir="rtl" lang="ar"><div class="card-head"><h3>حسب القطاع</h3><span class="sub" dir="ltr">${plural(cur.rows.length, 'brand')}</span></div>
+        <div class="card span-3 study fs-sectors" dir="rtl" lang="ar"><div class="card-head"><h3>حسب القطاع</h3><span class="sub" dir="ltr">${plural(cur.rows.length, 'brand')}</span></div>
           <div class="scroll-y tall">${bySector.map(([k, n]) => `<button class="fs-hbar ${f.sector === k ? 'sel' : ''}" data-act="wf-set" data-id="${esc(sc + ':sector:' + k)}"><span>${esc(k)}</span><i style="width:${100 * n / top}%"></i><b class="num">${n}</b></button>`).join('')}</div></div>
-        <div class="card span-8">${filterBar(sc, [['sector', 'Any sector', opts(cs.sector)], ['prio', 'Any priority', opts(cs.prio)], ['size', 'Any size', opts(cs.size)], ['origin', 'Any origin', opts(cs.origin)]], rows.length, cur.rows.length, 'Search brands, products…')}
+        <div class="card span-9 fs-brands">${filterBar(sc, [['sector', 'Any sector', opts(cs.sector)], ['prio', 'Any priority', opts(cs.prio)], ['size', 'Any size', opts(cs.size)], ['origin', 'Any origin', opts(cs.origin)]], rows.length, cur.rows.length, 'Search brands, products…')}
           ${rows.length ? `<div class="table-wrap study" dir="rtl" lang="ar"><table class="tbl fs sticky"><thead><tr>${H.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>
-            ${rows.slice(0, 400).map((r) => `<tr>${H.map((_, j) => (j === cs.src ? `<td class="nowrap">${fsLinks(r[j] || '')}</td>` : j === col(/العلامة/) ? `<td><b>${esc(r[j] || '')}</b></td>` : j === cs.status ? `<td><span class="pill ${/موثّق/.test(r[j] || '') ? 'good' : /تحقق/.test(r[j] || '') ? 'warn' : ''}">${esc(r[j] || '')}</span></td>` : `<td>${esc(r[j] || '')}</td>`)).join('')}</tr>`).join('')}
+            ${rows.slice(0, 400).map((r) => `<tr>${H.map((_, j) => (j === cs.src ? `<td class="nowrap">${fsLinks(r[j] || '')}</td>` : j === col(/العلامة/) ? `<td class="fs-bname"><b>${esc(r[j] || '')}</b></td>` : j === cs.status ? `<td class="nowrap"><span class="pill ${/موثّق/.test(r[j] || '') ? 'good' : /تحقق/.test(r[j] || '') ? 'warn' : ''}">${esc(r[j] || '')}</span></td>` : `<td class="${(r[j] || '').length <= 24 ? 'nowrap' : ''}">${esc(r[j] || '')}</td>`)).join('')}</tr>`).join('')}
           </tbody></table></div>` : noMatch(sc)}</div></div>`;
   }
 
