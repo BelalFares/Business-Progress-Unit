@@ -33,6 +33,7 @@
     eyeoff: '<path d="M3 3l18 18M10.6 6.1A9.6 9.6 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3.1 3.8M6.5 7.6C4 9.4 2.5 12 2.5 12S6 18 12 18c1.7 0 3.2-.4 4.5-1.1M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
     play: '<path d="M7 5l12 7-12 7z"/>',
     stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+    pause: '<path d="M9 5v14M15 5v14"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
     moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>',
     down: '<path d="M12 4v12M6 10l6 6 6-6M4 20h16"/>',
@@ -89,7 +90,7 @@
   DARK_MQ.addEventListener('change', () => { if (themePref() === 'system') { applyTheme(); if (!document.body.classList.contains('signed-out')) render(); } });
   applyTheme();
   const UI = { pinned: localStorage.getItem(KEY + '.pin') === '1', tab: localStorage.getItem(KEY + '.tab') || 'job', sub: {}, filter: { owner: '', milestone: '' }, fin: { biz: '', type: '', month: '' },
-    finSub: localStorage.getItem(KEY + '.finSub') || 'dashboard', priv: localStorage.getItem(KEY + '.private') === '1', peek: false, finPeriod: '', ftx: { q: '', scope: '', type: '', source: '', category: '', sub: '' }, subsAll: false };
+    finSub: localStorage.getItem(KEY + '.finSub') || 'dashboard', priv: localStorage.getItem(KEY + '.private') === '1', peek: false, finPeriod: '', ftx: { q: '', scope: '', type: '', source: '', category: '', sub: '' }, subsAll: false, heldOpen: localStorage.getItem(KEY + '.heldOpen') === '1' };
 
   function load() {
     try { const raw = localStorage.getItem(KEY); if (raw) return migrate(JSON.parse(raw)); } catch (e) { console.error(e); }
@@ -376,6 +377,9 @@
   function commit(biz, text) { if (text) audit(biz, text); save(); render(); }
 
   const BIZ = (id) => S.businesses.find((b) => b.id === id);
+  /** a business put on hold: folded away in the sidebar and the timer until it is reactivated */
+  const isHeld = (b) => !!(typeof b === 'string' ? BIZ(b) : b)?.hold;
+  const activeBiz = () => S.businesses.filter((b) => !b.hold);
   const bizColor = (b) => { const c = (typeof b === 'string' ? BIZ(b) : b)?.color; return `var(--${/^s\d$/.test(c || '') ? c : 's6'})`; };
   const of = (coll, biz) => S[coll].filter((x) => x.biz === biz);
 
@@ -594,6 +598,7 @@
   function render() {
     applyMonitors();
     if (dropStudySamples()) save();
+    if (holdOnce()) save();
     applyTheme();
     $('.app').classList.toggle('sb-pinned', UI.pinned && WIDE.matches);
     renderSidebar(); renderTopbar(); renderContent();
@@ -620,22 +625,32 @@
         <span class="chip ${chipCls}">${chip}</span>
         <span class="lbl"><span class="name">${esc(label)}</span><span class="nav-sub">${sub}</span></span>
         <span class="nav-end">${badge}${ring}</span></button>`;
-    const nav = S.businesses.map((b) => {
+    const navOf = (b) => {
       const m = metrics(b.id), alert = m.overdue + m.msOver, mk = bizMark(b);
+      if (b.hold) return item(b.id, tabColor(b), mk.html, b.short || b.name, `On hold${b.holdSince ? ` since ${fmtDate(b.holdSince)}` : ''}`, '', '', `${b.name} · on hold`, `${mk.cls} held`);
       let next;
       if (b.kind === 'job') { const nm = meetingsOf(b.id).filter(isUpcoming).pop(); next = nm ? `next ${fmtDate(nm.date)}` : `${m.open} open`; }
       else next = m.nextMs ? (m.nextMs.due ? `next ${fmtDate(m.nextMs.due)}` : esc(m.nextMs.title)) : `${m.open} open`;
       return item(b.id, tabColor(b), mk.html, b.short || b.name, `${esc(b.status || '')}${b.status ? ' · ' : ''}${next}`,
         '', alert ? `<span class="badge-count" title="${alert} overdue">${alert}</span>` : '', b.name, mk.cls);
-    }).join('');
+    };
+    const live = activeBiz(), held = S.businesses.filter((b) => b.hold);
+    const nav = live.map(navOf).join('');
+    // held businesses fold away; the open one stays visible
+    const heldOpen = UI.heldOpen || held.some((b) => b.id === UI.tab);
+    const heldNav = held.length ? `<div class="nav-group held-group ${heldOpen ? 'open' : ''}">
+        <button class="nav-label held-toggle" data-act="held-toggle" aria-expanded="${heldOpen}" title="${heldOpen ? 'Fold away' : 'Show'} the businesses on hold"><span>${ic('pause')}On hold</span><em>${held.length}</em></button>
+        ${heldOpen ? held.map(navOf).join('') : ''}
+      </div>` : '';
     const fu = finUsed(), alerts = finAlerts();
     const me = CLOUD && Cloud.me;
     const meName = me ? (me.name || me.email.split('@')[0]) : '';
     $('#sidebar').innerHTML = `
       <div class="brand"><div class="brand-mark logo"><img src="img/logo.svg?v=3" alt="BF"></div><div class="brand-text"><h1>Belal T. Fares</h1><small>Command center</small></div></div>
       <div class="nav-group">
-        <div class="nav-label"><span>Businesses</span><em>${S.businesses.length}</em></div>${nav}
+        <div class="nav-label"><span>Businesses</span><em>${live.length}</em></div>${nav}
       </div>
+      ${heldNav}
       <div class="nav-group">
         <div class="nav-label"><span>Money</span></div>
         ${item('finance', FIN_NAV, ic('wallet'), 'Financial Manager',
@@ -683,7 +698,7 @@
         <div class="daybar-track" aria-label="Time logged today by business">${track}</div>
       </div>
       <div class="timer ${tm.running ? 'running' : ''}" title="Focus timer — logs a session when you stop it">
-        <select id="timer-biz" ${tm.running ? 'disabled' : ''} aria-label="Timer business">${S.businesses.map((b) => `<option value="${esc(b.id)}" ${tm.biz === b.id ? 'selected' : ''}>${esc(b.short || b.name)}</option>`).join('')}</select>
+        <select id="timer-biz" ${tm.running ? 'disabled' : ''} aria-label="Timer business">${S.businesses.filter((b) => !b.hold || tm.biz === b.id).map((b) => `<option value="${esc(b.id)}" ${tm.biz === b.id ? 'selected' : ''}>${esc(b.short || b.name)}</option>`).join('')}</select>
         <span class="clock" id="clock">${tm.running ? clockText() : '00:00'}</span>
         <button class="btn round ${tm.running ? '' : 'primary'}" data-act="timer" aria-label="${tm.running ? 'Stop' : 'Start'} timer">${ic(tm.running ? 'stop' : 'play')}</button>
       </div>
@@ -709,7 +724,7 @@
   }
   function renderContent() {
     const el = $('#content');
-    if (UI.tab !== 'finance' && !BIZ(UI.tab)) UI.tab = S.businesses.length ? S.businesses[0].id : 'finance';
+    if (UI.tab !== 'finance' && !BIZ(UI.tab)) UI.tab = (activeBiz()[0] || S.businesses[0])?.id || 'finance';
     if (CLOUD && !Cloud.ready && !S.fin && !S.businesses.length) el.innerHTML = `<div class="page"><div class="card connect"><div class="hero-icon">${ic('cloud')}</div><h3>Loading your workspace from Drive…</h3><p class="muted">This takes a few seconds the first time on a device.</p></div></div>`;
     else if (UI.tab === 'finance') el.innerHTML = `<div class="page">${financeView()}</div>`;
     else el.innerHTML = `<div class="page">${bizView(BIZ(UI.tab))}</div>`;
@@ -1004,7 +1019,7 @@
         </div>
           <div class="hero-meta">
             <span class="pill ${hc}" title="Health score ${m.health}/100">${ic(hc === 'good' ? 'check' : 'alert')} ${hl} · ${m.health}</span>
-            <span class="pill">${esc(b.status)}</span>
+            ${b.hold ? `<span class="pill warn">${ic('pause')} On hold${b.holdSince ? ` since ${fmtDate(b.holdSince)}` : ''}</span>` : `<span class="pill">${esc(b.status)}</span>`}
             ${b.partner ? `<span class="pill">${ic('users')} ${esc(b.partner)} · ${b.share === '' || b.share == null ? 'share to be agreed' : `my share ${b.share}%`}</span>` : ''}
             <span class="pill">${ic('flag')} ${heroNext(b, m)}</span>
             <span class="pill" title="Logged and timed this week">${ic('clock')} ${fmtMin(m.weekMin)} this week</span>
@@ -1021,9 +1036,12 @@
           ${ops && opsState(b.id).data?.url ? `<a class="icon-btn" href="${esc(opsState(b.id).data.url)}" target="_blank" rel="noopener" title="Open the operations sheet" aria-label="Open the operations sheet">${ic('monitor')}</a>` : ''}
           ${study && studyState(b).data?.url ? `<a class="icon-btn" href="${esc(studyState(b).data.url)}" target="_blank" rel="noopener" title="Open the feasibility study" aria-label="Open the feasibility study">${ic('file')}</a>` : ''}
           ${mastered || stored || ops ? `<button class="icon-btn" data-act="${mastered ? 'mon-refresh' : 'store-refresh'}" title="Read the sheet${stored && ops ? 's' : ''} again" aria-label="Read the sheet again">${ic('refresh')}</button>` : ''}
+          ${b.hold ? `<button class="btn" data-act="hold" title="Bring ${esc(b.short || b.name)} back among the active businesses">${ic('play')} Reactivate</button>`
+            : `<button class="icon-btn" data-act="hold" title="Put on hold: folds it away in the sidebar until you reactivate it" aria-label="Put on hold">${ic('pause')}</button>`}
           <button class="icon-btn" data-act="edit-biz" title="Edit business" aria-label="Edit business">${ic('edit')}</button>
         </div>
       </section>
+      ${b.hold ? `<div class="held-note">${ic('pause')}<span><b>On hold.</b> Everything is kept as it was; it stays folded away in the sidebar and out of the timer until you reactivate it.</span></div>` : ''}
       <nav class="subtabs ${ops || study ? 'grouped' : ''}">${subs.map(([k, l]) => `${(ops || study) && k === 'milestones' ? '<span class="subtab-sep" aria-hidden="true"></span>' : ''}<button class="subtab ${sub === k ? 'active' : ''}" data-act="sub" data-id="${k}">${l}${counts[k] ? `<span class="c ${k === 'production' || k === 'fs-questions' ? 'bad' : ''}">${counts[k]}</span>` : ''}</button>`).join('')}</nav>
       ${({ overview: work ? workOverview : ops ? opsOverview : study ? studySummary : overviewView,
         'fs-inputs': studyInputs, 'fs-market': (x) => (studyOf(x) ? fsTabHtml(studyOf(x).D, 'market', { top: studyHead(x) }) : studyGate(x)),
@@ -3029,6 +3047,16 @@
 
   function studyTabsView(b) { const M = studyOf(b); if (!M) return studyGate(b); return studyHead(b) + `<div class="study-raw" dir="auto">${planTabs(M.D)}</div>`; }
 
+  /** once: Mirsal and Dawa' were put on hold (14 Dec 2026); reactivating either later is kept */
+  function holdOnce() {
+    if (S.settings.heldOnce) return false;
+    const hit = S.businesses.filter((b) => /mirsal|مرسال|dawa|دواء/i.test(`${b.name} ${b.short || ''}`));
+    if (!hit.length) return false;
+    hit.forEach((b) => { if (!b.hold) { b.hold = true; b.holdSince = todayISO(); audit(b.id, 'Put on hold'); } });
+    S.settings.heldOnce = true;
+    return true;
+  }
+
   /** starter samples (IDs with "_seed") of a business that has its feasibility study linked: dropped, the study replaces them */
   function dropStudySamples() {
     let n = 0;
@@ -3683,6 +3711,15 @@
       case 'wf-set': { const [sc, k, ...v] = id.split(':'), f = wfOf(sc), val = v.join(':'); f[k] = f[k] === val ? '' : val; if (k === 'col') delete f.val; wfSave(); renderContent(); break; }
       case 'edit': { const item = S[SCHEMA[type].coll].find((x) => x.id === id); if (item) openForm(type, item); break; }
       case 'edit-biz': openForm('biz', BIZ(UI.tab)); break;
+      case 'held-toggle': UI.heldOpen = !(UI.heldOpen || isHeld(UI.tab)); localStorage.setItem(KEY + '.heldOpen', UI.heldOpen ? '1' : '0'); renderSidebar(); break;
+      case 'hold': {
+        const b = BIZ(UI.tab); if (!b) break;
+        const was = { hold: b.hold, holdSince: b.holdSince };
+        if (b.hold) { delete b.hold; delete b.holdSince; } else { b.hold = true; b.holdSince = todayISO(); }
+        commit(b.id, b.hold ? 'Put on hold' : 'Reactivated');
+        toast(`${b.short || b.name} ${b.hold ? 'is on hold' : 'is active again'}`, false, () => { Object.assign(b, was); if (!was.hold) { delete b.hold; delete b.holdSince; } save(); render(); });
+        break;
+      }
       case 'settings': $('.app').classList.remove('sb-open'); openForm('settings'); break;
       case 'close-modal': case 'close-modal-bg': closeModal(); break;
       case 'del': {

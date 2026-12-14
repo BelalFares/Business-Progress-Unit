@@ -1693,3 +1693,15 @@ button.sz:hover { box-shadow: 0 0 0 2px color-mix(in srgb, var(--biz, var(--acce
 .fs-brands .tbl td:not(.nowrap):not(.fs-bname) { min-width: 160px; }
 .fs-sectors .fs-hbar { grid-template-columns: minmax(0, 1fr) 56px 26px; }
 @media (max-width: 1080px) { .fs-sectors .scroll-y.tall { max-height: 220px; } }
+
+/* businesses on hold: a folded group under the active ones */
+.held-group { margin-top: 4px; }
+.nav-label.held-toggle { width: 100%; border: 0; background: transparent; cursor: pointer; border-radius: var(--radius-sm); font-family: inherit; }
+.nav-label.held-toggle:hover { color: var(--text-primary); background: var(--surface-2); }
+.nav-label.held-toggle span { display: inline-flex; align-items: center; gap: 5px; }
+.nav-label.held-toggle svg { width: 11px; height: 11px; }
+.nav-item .chip.held { filter: grayscale(1); opacity: .55; }
+.nav-item:has(.chip.held) .name { opacity: .7; }
+.held-note { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; padding: 10px 14px; border-radius: var(--radius-sm);
+  background: var(--warn-soft, var(--surface-2)); color: var(--text-secondary); font-size: 13px; }
+.held-note svg { width: 16px; height: 16px; flex: none; }
