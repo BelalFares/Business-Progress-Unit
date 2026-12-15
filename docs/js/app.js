@@ -3431,15 +3431,19 @@
     const path = (pts) => pts.map((p, i) => `${i ? 'L' : 'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join('');
     const plan = rows.map((r, i) => [i, r.planCum]);
     const act = rows.map((r, i) => [i, r.actualCum]).filter((p) => p[1] != null);
+    // x labels: month + year ("Nov 26"), every Nth month so they never overlap (≈52px each)
+    const need = (n * 52) / (W - L - R), step = [1, 2, 3, 4, 6, 12, 24].find((s) => s >= need) || Math.ceil(need);
+    const xLabel = (s) => new Date(s + 'T12:00:00').toLocaleDateString('en-GB', { month: 'short', year: '2-digit' });
+    const dot = n > 24 ? 2.5 : 4, sw = n > 24 ? 1.5 : 2; // smaller dots when the plan has many months
     return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative SAR plan against actual">
       ${[0, max / 2, max].map((v) => `<line class="gridline" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-text" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${axK(v, v ? Math.round(v / 1000) + 'K' : '0')}</text>`).join('')}
-      ${rows.map((r, i) => `<text class="axis-text" x="${x(i)}" y="${H - 5}" text-anchor="middle">${fdt(r.start)}</text>`).join('')}
+      ${rows.map((r, i) => (i % step === 0 ? `<text class="axis-text" x="${x(i)}" y="${H - 5}" text-anchor="middle">${xLabel(r.start)}</text>` : '')).join('')}
       <path d="${path(plan)}" stroke="var(--s2)" stroke-width="2" fill="none"/>
-      ${plan.map((p) => `<circle cx="${x(p[0])}" cy="${y(p[1])}" r="4" fill="var(--s2)" stroke="var(--surface-1)" stroke-width="2"/>`).join('')}
-      ${act.length ? `<path d="${path(act)}" stroke="var(--s1)" stroke-width="2" fill="none"/>${act.map((p) => `<circle cx="${x(p[0])}" cy="${y(p[1])}" r="4.5" fill="var(--s1)" stroke="var(--surface-1)" stroke-width="2"/>`).join('')}
+      ${plan.map((p) => `<circle cx="${x(p[0])}" cy="${y(p[1])}" r="${dot}" fill="var(--s2)" stroke="var(--surface-1)" stroke-width="${sw}"/>`).join('')}
+      ${act.length ? `<path d="${path(act)}" stroke="var(--s1)" stroke-width="2" fill="none"/>${act.map((p) => `<circle cx="${x(p[0])}" cy="${y(p[1])}" r="${dot + 0.5}" fill="var(--s1)" stroke="var(--surface-1)" stroke-width="${sw}"/>`).join('')}
         <text class="axis-text" x="${x(act[act.length - 1][0])}" y="${y(act[act.length - 1][1]) - 10}" text-anchor="middle" style="fill:var(--s1);font-weight:600">${sar(act[act.length - 1][1])}</text>` : ''}
       <text class="axis-text" x="${x(n - 1)}" y="${y(plan[n - 1][1]) - 10}" text-anchor="end">${sar(plan[n - 1][1])}</text>
-      ${rows.map((r, i) => `<rect x="${L + ((W - L - R) * i) / n}" y="${T}" width="${(W - L - R) / n}" height="${H - T - B}" fill="transparent" data-tt="${esc(ttRows(`${fdt(r.start)} – ${fdt(r.last)}`, [['SAR plan', sar2(r.planCum), 'var(--s2)'], ...(r.actualCum != null ? [['SAR actual', sar2(r.actualCum), 'var(--s1)']] : [['SAR actual', 'not started']])]))}"/>`).join('')}
+      ${rows.map((r, i) => `<rect x="${L + ((W - L - R) * i) / n}" y="${T}" width="${(W - L - R) / n}" height="${H - T - B}" fill="transparent" data-tt="${esc(ttRows(`${fdt(r.start)} – ${fdtY(r.last)}`, [['SAR plan', sar2(r.planCum), 'var(--s2)'], ...(r.actualCum != null ? [['SAR actual', sar2(r.actualCum), 'var(--s1)']] : [['SAR actual', 'not started']])]))}"/>`).join('')}
       </svg></div>`;
   }
 
