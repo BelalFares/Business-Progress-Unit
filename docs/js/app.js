@@ -3411,7 +3411,7 @@
         ${planChart(mon)}
       </div>
       <div class="card mt">
-        <div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Period start</th><th class="r">Expected Salary</th><th class="r">Income Received</th><th class="r">Budget</th><th class="r">Spent</th><th class="r">Budget Variance</th><th class="r">Saved</th><th>Status</th><th class="r">Planned Saving</th><th class="r">SAR Plan (cum.)</th><th class="r">SAR Actual (cum.)</th></tr></thead><tbody>
+        <div class="table-wrap"><table class="tbl ftbl"><thead><tr><th>Period start</th><th class="r">Expected Income</th><th class="r">Income Received</th><th class="r">Budget</th><th class="r">Spent</th><th class="r">Budget Variance</th><th class="r">Saved</th><th>Status</th><th class="r">Planned Saving</th><th class="r">SAR Plan (cum.)</th><th class="r">SAR Actual (cum.)</th></tr></thead><tbody>
         ${mon.rows.map((r) => `<tr class="${r.current ? 'current' : r.started ? '' : 'future'}">
           <td class="nowrap">${fdt(r.start)} – ${fdt(r.last)}${r.current ? ' <span class="pill info">now</span>' : ''}</td>
           ${cell(r.expected)}${cell(r.income)}${cell(r.budget)}${cell(r.spent)}

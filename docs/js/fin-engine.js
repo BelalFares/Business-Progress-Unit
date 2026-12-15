@@ -7,7 +7,7 @@
    so it avoids browser-only APIs and the ?. / ?? operators. */
 (function (root) {
   'use strict';
-  const VERSION = 5; // bump when the numbers change; the app warns if the backend copy is older
+  const VERSION = 6; // bump when the numbers change; the app warns if the backend copy is older
 
   /* ---------- date helpers (UTC, ISO strings) ---------- */
   const D = (iso) => new Date(iso + 'T00:00:00Z');
@@ -131,6 +131,7 @@
       hawlStart: date(/nisab\s*reached.*gregorian/i), hawlHijri: str(opt(pick(/nisab\s*reached.*hijri/i), 'value', '')), hawlDays: val(/hawl\s*length/i, 354),
       salary: val(/^monthly\s*salary/i), planEnd: date(/plan\s*end\s*date/i), settlement: date(/settlement\s*date/i),
       fullSalary: val(/full\s*salary\s*after/i), fullSalaryStart: date(/full\s*salary\s*starts/i),
+      bonus: val(/^bonus(?!\s*date)/i), bonusDate: date(/^bonus\s*date/i), // Monthly!B: + bonus in the period holding the bonus date
       monthStartDay: Math.min(28, Math.max(1, Math.round(val(/month\s*start\s*day/i, 1)))),
       ratesNote: opt(pick(/SAR\s*(→|->|to)\s*EGP/i), 'note', ''), goldNote: opt(pick(/gold\s*21k.*\/\s*gram/i), 'note', ''),
       planNote: opt(pick(/plan\s*end\s*date/i), 'note', ''),
@@ -219,9 +220,12 @@
     const end = r.planEnd || edate(start, 11);
     const rows = [];
     let planCum = opening, actualCum = opening;
-    for (let i = 0; i < 60 && start <= end; i++) {
+    // one row per budget month up to the plan end date (the sheet has 66); 600 only guards against a bad date
+    for (let i = 0; i < 600 && start <= end; i++) {
       const p = periodOf(fin, start);
-      const expected = r.fullSalaryStart && start >= r.fullSalaryStart ? r.fullSalary : r.salary;
+      // Monthly!B: IF(start >= full salary start, full salary, salary) + IF(start <= bonus date < next start, bonus, 0)
+      const expected = (r.fullSalaryStart && start >= r.fullSalaryStart ? r.fullSalary : r.salary)
+        + (r.bonusDate && r.bonusDate >= start && r.bonusDate < p.end ? r.bonus : 0);
       const floor = incomeFloor(fin, p);
       const income = sum(fin.tx.filter((t) => t.type === 'Income' && inP(t, floor, p)), (t) => t.amount);
       const budget = totalBudget(fin, p);
