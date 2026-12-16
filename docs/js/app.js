@@ -564,8 +564,7 @@
         { k: 'monitor', label: 'Monitoring sheet (Google Sheets link)', full: 1, help: 'The master copy of meetings, actions, people… When set, this tab is read from it, and every change you make in the app is written back into it.' }]
         : [{ k: 'sheet', label: 'Feasibility study (Google Sheets link)', full: 1, help: 'Read live and read-only: its summary, inputs, market, model, statements, indicators and brand lists become this tab. Linking it removes the starter sample records of this business.' },
           { k: 'store', label: 'Business sheet (Google Sheets link)', full: 1, help: 'The master copy of this business: the app reads it and writes every change back into it. Kept in your Drive data only.' },
-          { k: 'ops', label: 'Operations sheet (Google Sheets link)', full: 1, help: 'Sales, products, production, stock, purchases, expenses, suppliers and factories. Read live; the app adds and edits rows in its input cells only, never its formulas.' },
-          { k: 'opsFiles', label: 'Operations files to switch between', type: 'textarea', full: 1, help: 'One per line: Name | Google Sheets link. With two or more, the business header gets a File picker that chooses which one the app reads and writes. The link above is the one in use.' }]),
+          { k: 'opsFiles', label: 'Operations sheets', type: 'files', full: 1, help: 'Sales, products, production, stock, purchases, expenses, suppliers and factories, read live; the app adds and edits rows in input cells only, never formulas. With two or more sheets, a File picker in the business header chooses which one the app reads and writes.' }]),
     ] },
     settings: { label: 'Settings', fields: () => [
       { k: 'theme', label: 'Theme (this device)', type: 'select', options: opt(THEMES.map(([k, l]) => [k, l === 'System' ? 'System (follow the device)' : l])) },
@@ -1910,15 +1909,17 @@
   const hasOps = (biz) => { const b = BIZ(biz); return !!(b && b.kind !== 'job' && b.ops); };
   const sheetId = (u) => (/\/d\/([a-zA-Z0-9_-]{20,})/.exec(String(u || '')) || [])[1] || '';
   /** the operations files a business can switch between: its "Name | link" lines, plus the link in use if it is not listed */
+  /** "Name | link" pairs (or bare links) found anywhere in a text, in order */
+  const linkPairs = (text) => [...String(text || '').matchAll(/(?:([^|\n]*?)\s*\|\s*)?(https?:\/\/\S*\/d\/[a-zA-Z0-9_-]{20,}\S*)/g)].map((m) => ({ name: (m[1] || '').trim(), url: m[2] }));
   function opsFiles(b) {
-    const out = [];
-    String(b?.opsFiles || '').split(/\r?\n/).forEach((line) => {
-      const i = line.lastIndexOf('|'), url = (i >= 0 ? line.slice(i + 1) : line).trim(), name = i >= 0 ? line.slice(0, i).trim() : '';
+    const out = [], add = (name, url) => {
       const id = sheetId(url);
-      if (id && !out.some((f) => f.id === id)) out.push({ id, url, name: name || `File ${out.length + 1}` });
-    });
-    const cur = sheetId(b?.ops);
-    if (cur && !out.some((f) => f.id === cur)) out.unshift({ id: cur, url: b.ops, name: opsState(b.id).data?.name || 'Current file' });
+      if (id && !out.some((f) => f.id === id)) out.push({ id, url: `https://docs.google.com/spreadsheets/d/${id}/edit`, name: String(name || '').trim() });
+    };
+    (Array.isArray(b?.opsFiles) ? b.opsFiles : linkPairs(b?.opsFiles)).forEach((f) => add(f.name, f.url));
+    linkPairs(b?.ops).forEach((f) => add(f.name, f.url)); // the link in use, or several pasted into it
+    const cur = sheetId(b?.ops), P = b?.id ? opsState(b.id) : null;
+    out.forEach((f, i) => { if (!f.name) f.name = f.id === cur && P?.data?.name ? P.data.name : `Sheet ${i + 1}`; });
     return out;
   }
   function opsFilePick(b) {
@@ -1928,8 +1929,9 @@
       <select data-ops-file="${esc(b.id)}" aria-label="Operations file">${files.map((f) => `<option value="${esc(f.id)}" ${f.id === cur ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>`;
   }
   function opsSwitch(biz, id) {
-    const b = BIZ(biz), f = opsFiles(b).find((x) => x.id === id);
+    const b = BIZ(biz), files = opsFiles(b), f = files.find((x) => x.id === id);
     if (!b || !f || sheetId(b.ops) === id) return;
+    b.opsFiles = files.map(({ name, url }) => ({ name, url })); // keep the whole list once the link in use is a single sheet
     b.ops = f.url;
     UI.ops[biz] = null; localStorage.removeItem(KEY + '.ops.' + biz);
     commit(biz, `Operations file: ${f.name}`); // the connector reads the link from saved data; loadOps waits for the save
@@ -3584,6 +3586,12 @@
             <label class="small logo-key"><input type="checkbox" data-logo-key checked> Make a white background transparent</label>
             <button type="button" class="btn sm ghost" data-logo-remove ${u ? '' : 'hidden'}>${ic('trash')} Remove</button></div></div>`;
       }
+      else if (fd.type === 'files') {
+        const row = (f = {}) => `<div class="of-row"><input class="input" data-of-name placeholder="Name, e.g. Ons v1.1" value="${esc(f.name || '')}" autocomplete="off"><input class="input" data-of-url placeholder="Google Sheets link" value="${esc(f.url || '')}" autocomplete="off"><button type="button" class="icon-btn" data-act="of-del" title="Remove" aria-label="Remove">${ic('trash')}</button></div>`;
+        const files = opsFiles(v);
+        ctl = `<div class="of-list" data-of-list>${(files.length ? files : [{}]).map(row).join('')}</div><template data-of-tpl>${row()}</template>
+          <button type="button" class="btn sm" data-act="of-add">${ic('plus')} Add sheet</button>`;
+      }
       else if (fd.type === 'multi') ctl = fd.options.length ? `<div class="multi">${fd.options.map(([o, l]) => `<label><input type="checkbox" name="${fd.k}" value="${esc(o)}" ${(val || []).includes(o) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>` : `<div class="small muted">${esc(fd.empty || 'No other actions in this business yet.')}</div>`;
       else ctl = `<input class="input" name="${fd.k}" type="${fd.type || 'text'}" value="${esc(val)}" ${fd.type === 'number' ? 'step="any"' : ''} ${fd.list ? `list="dl-${fd.k}"` : ''} autocomplete="off">${fd.list ? `<datalist id="dl-${fd.k}">${fd.list.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}`;
       return `<div class="field ${fd.full ? 'full' : ''}"><label>${esc(fd.label)}${fd.req ? ' *' : ''}</label>${ctl}${fd.help ? `<div class="help">${esc(fd.help)}</div>` : ''}</div>`;
@@ -3614,6 +3622,14 @@
       const data = {};
       for (const fd of fields) {
         if (fd.type === 'multi') data[fd.k] = $$(`input[name="${fd.k}"]:checked`, form).map((x) => x.value);
+        else if (fd.type === 'files') {
+          const rows = $$('.of-row', form).map((r) => ({ name: $('[data-of-name]', r).value.trim(), url: $('[data-of-url]', r).value.trim() })).filter((f) => f.url || f.name);
+          const bad = rows.find((f) => !sheetId(f.url));
+          if (bad) { toast(`${bad.name || bad.url || 'A row'}: paste the full Google Sheets link`, true); return; }
+          const list = opsFiles({ opsFiles: rows });
+          const cur = sheetId(item?.ops), keep = list.find((f) => f.id === cur) || list[0];
+          data.opsFiles = list.map(({ name, url }) => ({ name, url })); data.ops = keep ? keep.url : '';
+        }
         else { const el = form.elements[fd.k]; let val = el ? el.value.trim() : ''; if (fd.type === 'number' || fd.k === 'likelihood' || fd.k === 'impact') val = val === '' ? 0 : +val; data[fd.k] = val; }
         if (fd.req && (fd.type === 'number' ? !data[fd.k] : data[fd.k] === '')) {
           form.elements[fd.k]?.focus(); form.elements[fd.k]?.classList.add('err'); toast(`${fd.label} is required`, true); return;
@@ -3760,6 +3776,8 @@
       }
       case 'settings': $('.app').classList.remove('sb-open'); openForm('settings'); break;
       case 'close-modal': case 'close-modal-bg': closeModal(); break;
+      case 'of-add': { const l = $('[data-of-list]'), tp = $('[data-of-tpl]'); if (l && tp) { l.insertAdjacentHTML('beforeend', tp.innerHTML); $('.of-row:last-child [data-of-name]', l)?.focus(); } break; }
+      case 'of-del': { const r = t.closest('.of-row'), l = r?.parentElement; r?.remove(); if (l && !l.children.length) $('[data-act="of-add"]')?.click(); break; }
       case 'del': {
         const sc = SCHEMA[type], arr = S[sc.coll], i = arr.findIndex((x) => x.id === id);
         if (i < 0) break;
