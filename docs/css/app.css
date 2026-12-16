@@ -1734,3 +1734,9 @@ button.sz:hover { box-shadow: 0 0 0 2px color-mix(in srgb, var(--biz, var(--acce
 .held-text small { font-size: 12px; opacity: .78; }
 @media (max-width: 560px) { .held-band { flex-wrap: wrap; } .held-band .btn { width: 100%; justify-content: center; } }
 @media (prefers-reduced-motion: reduce) { .held-chev, .nav-item .chip.held { transition: none; } }
+
+/* operations file picker in the business header */
+.pill.ops-file { background: var(--accent-soft); color: var(--accent); padding-right: 4px; overflow: visible; }
+.pill.ops-file select { background: transparent; border: 0; outline: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; max-width: 160px; padding: 0 2px; }
+.pill.ops-file select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
+.pill.ops-file select option { background: var(--surface-1); color: var(--text-primary, inherit); }

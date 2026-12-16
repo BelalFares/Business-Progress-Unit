@@ -564,7 +564,8 @@
         { k: 'monitor', label: 'Monitoring sheet (Google Sheets link)', full: 1, help: 'The master copy of meetings, actions, people… When set, this tab is read from it, and every change you make in the app is written back into it.' }]
         : [{ k: 'sheet', label: 'Feasibility study (Google Sheets link)', full: 1, help: 'Read live and read-only: its summary, inputs, market, model, statements, indicators and brand lists become this tab. Linking it removes the starter sample records of this business.' },
           { k: 'store', label: 'Business sheet (Google Sheets link)', full: 1, help: 'The master copy of this business: the app reads it and writes every change back into it. Kept in your Drive data only.' },
-          { k: 'ops', label: 'Operations sheet (Google Sheets link)', full: 1, help: 'Sales, products, production, stock, purchases, expenses, suppliers and factories. Read live; the app adds and edits rows in its input cells only, never its formulas.' }]),
+          { k: 'ops', label: 'Operations sheet (Google Sheets link)', full: 1, help: 'Sales, products, production, stock, purchases, expenses, suppliers and factories. Read live; the app adds and edits rows in its input cells only, never its formulas.' },
+          { k: 'opsFiles', label: 'Operations files to switch between', type: 'textarea', full: 1, help: 'One per line: Name | Google Sheets link. With two or more, the business header gets a File picker that chooses which one the app reads and writes. The link above is the one in use.' }]),
     ] },
     settings: { label: 'Settings', fields: () => [
       { k: 'theme', label: 'Theme (this device)', type: 'select', options: opt(THEMES.map(([k, l]) => [k, l === 'System' ? 'System (follow the device)' : l])) },
@@ -1028,6 +1029,7 @@
             ${b.budget ? `<span class="pill ${spent > b.budget ? 'bad' : ''}" title="${O ? 'Money out (operations sheet) of the budget' : 'Spent of the budget'}">${ic('wallet')} ${money(spent, undefined, 1)} / ${money(b.budget, undefined, 1)}</span>` : ''}
             ${mastered ? monPill(b) : ''}
             ${stored ? storePill(b) : ''}
+            ${ops ? opsFilePick(b) : ''}
             ${ops ? opsPill(b) : ''}
             ${study ? studyChecksPill(b) : ''}
           </div>
@@ -1906,6 +1908,34 @@
      adds only counts and plain sums of rows. Tabs, headers and Dashboard labels are found by name, never by cell. */
   const OPS_SUBS = [['overview', 'Overview'], ['sales', 'Sales'], ['products', 'Products'], ['production', 'Production'], ['materials', 'Materials'], ['money', 'Money'], ['partners', 'Partners']];
   const hasOps = (biz) => { const b = BIZ(biz); return !!(b && b.kind !== 'job' && b.ops); };
+  const sheetId = (u) => (/\/d\/([a-zA-Z0-9_-]{20,})/.exec(String(u || '')) || [])[1] || '';
+  /** the operations files a business can switch between: its "Name | link" lines, plus the link in use if it is not listed */
+  function opsFiles(b) {
+    const out = [];
+    String(b?.opsFiles || '').split(/\r?\n/).forEach((line) => {
+      const i = line.lastIndexOf('|'), url = (i >= 0 ? line.slice(i + 1) : line).trim(), name = i >= 0 ? line.slice(0, i).trim() : '';
+      const id = sheetId(url);
+      if (id && !out.some((f) => f.id === id)) out.push({ id, url, name: name || `File ${out.length + 1}` });
+    });
+    const cur = sheetId(b?.ops);
+    if (cur && !out.some((f) => f.id === cur)) out.unshift({ id: cur, url: b.ops, name: opsState(b.id).data?.name || 'Current file' });
+    return out;
+  }
+  function opsFilePick(b) {
+    const files = opsFiles(b), cur = sheetId(b.ops);
+    if (files.length < 2) return '';
+    return `<label class="pill ops-file" title="Which operations file the app reads and writes">${ic('file')} File
+      <select data-ops-file="${esc(b.id)}" aria-label="Operations file">${files.map((f) => `<option value="${esc(f.id)}" ${f.id === cur ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>`;
+  }
+  function opsSwitch(biz, id) {
+    const b = BIZ(biz), f = opsFiles(b).find((x) => x.id === id);
+    if (!b || !f || sheetId(b.ops) === id) return;
+    b.ops = f.url;
+    UI.ops[biz] = null; localStorage.removeItem(KEY + '.ops.' + biz);
+    commit(biz, `Operations file: ${f.name}`); // the connector reads the link from saved data; loadOps waits for the save
+    loadOps(biz, true);
+    toast(`Now reading and writing ${f.name}`);
+  }
   function opsState(biz) {
     UI.ops = UI.ops || {};
     if (!UI.ops[biz]) UI.ops[biz] = { data: readJSON(KEY + '.ops.' + biz), link: BIZ(biz)?.ops };
@@ -3778,6 +3808,7 @@
     if (t.dataset.plan === 'tab') { UI.planTab = t.value; const pt = wfOf('pt'); delete pt.col; delete pt.val; wfSave(); renderContent(); }
     if (t.dataset.wf) { const [sc, k] = t.dataset.wf.split(':'); const f = wfOf(sc); f[k] = t.value; if (k === 'col') delete f.val; wfSave(); renderContent(); }
     if (t.dataset.ftx && t.dataset.ftx !== 'q') { UI.ftx[t.dataset.ftx] = t.value; if (t.dataset.ftx === 'category') UI.ftx.sub = ''; renderContent(); }
+    if (t.dataset.opsFile) { opsSwitch(t.dataset.opsFile, t.value); return; }
     if (t.id === 'timer-biz') { S.timer.biz = t.value; save(); }
     if (t.id === 'import-file' && t.files[0]) {
       const r = new FileReader();
