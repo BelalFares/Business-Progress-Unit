@@ -14,6 +14,8 @@
  *    others; opsWrite_ writes single rows of its tables, and only their input cells. A column that holds the
  *    same formula in most rows is automatic and is never written, so the sheet's own formulas do the maths.
  *    These two are the only sheets the script ever writes to besides this one.
+ *  - Collections folder ("collections"): a Drive folder with one folder per season, each holding photo folders
+ *    (Boys, Girls, Unisex…) and a sheet of the models. Listed and read only; a photo is sent only if it is inside it.
  *  - For every linked sheet only the link saved on that business in State is used, never a link sent by the browser.
  *  - Businesses: milestones, actions, decisions, logs... are stored as JSON in this sheet's State tab.
  *  - Access: only emails listed in the Access tab can sign in. Google sign-in is verified on the
@@ -45,6 +47,8 @@ function doPost(e) {
       case 'storewrite': data = storeWrite_(user, req.biz, req.ops, req.kv, req.which === 'monitor' ? 'monitor' : 'store'); break;
       case 'opsschema': data = opsSchema_(req.biz); break;
       case 'opswrite':  data = opsWrite_(user, req.biz, req.edit); break;
+      case 'collections': data = collections_(req.biz); break;
+      case 'collimg':   data = collImage_(req.biz, req.id, req.size); break;
       case 'save':      data = save_(user, req.rev, req.state); break;
       case 'seed':      data = { state: seed_() }; break;
       case 'signout':   endSession_(req.session); data = true; break;
@@ -518,6 +522,116 @@ function opsWrite_(user, biz, edit) {
     log_(user.email, 'ops', t.b.name + ': ' + edit.tab + ' row ' + row + ' ' + how + (newId ? ' (' + newId + ')' : ''));
     return { tab: edit.tab, row: row, id: newId, how: how, inserted: inserted, at: Date.now() };
   } finally { lock.releaseLock(); }
+}
+
+// ------------------------------------------------------------------ collections folder (read-only)
+/**
+ * A business can link a Drive folder of collections (`collections`). Every folder in it is a season
+ * (e.g. "Summer 2027"); in a season, every folder is a group of photos (Boys, Girls, Unisex…) and every
+ * Google Sheet lists the models. Nothing in Drive is ever changed: the folder is only listed and read.
+ */
+const COLL_MAX_ROWS = 400, COLL_MAX_COLS = 40;
+
+function collRoot_(biz) {
+  const st = readState_().state || {};
+  const b = (st.businesses || []).filter(function (x) { return x && x.id === biz; })[0];
+  if (!b) throw new Error('Unknown business.');
+  const s = String(b.collections || '');
+  const m = /\/folders\/([a-zA-Z0-9_-]{20,})/.exec(s) || /[?&]id=([a-zA-Z0-9_-]{20,})/.exec(s) || /^\s*([a-zA-Z0-9_-]{25,})\s*$/.exec(s);
+  if (!m) return null;
+  return { b: b, id: m[1] };
+}
+
+function collections_(biz) {
+  const r = collRoot_(biz);
+  if (!r) return { linked: false };
+  let root;
+  try { root = DriveApp.getFolderById(r.id); root.getName(); }
+  catch (e) { throw new Error('Cannot open the collections folder (' + String(e.message || e) + '). Check the link on the business. If the connector was updated, run setup once in Apps Script so it may read Drive.'); }
+  const item = function (f) { return { id: f.getId(), name: f.getName(), mime: f.getMimeType(), v: +f.getLastUpdated() }; };
+  const images = function (folder, depth, out) { // photos in a group folder, and in its own folders (two levels)
+    const fi = folder.getFiles();
+    while (fi.hasNext()) { const f = fi.next(); if (/^image\//.test(f.getMimeType())) out.push(item(f)); }
+    if (depth > 0) { const gi = folder.getFolders(); while (gi.hasNext()) images(gi.next(), depth - 1, out); }
+    return out;
+  };
+  const seasons = [];
+  const si = root.getFolders();
+  while (si.hasNext()) {
+    const f = si.next();
+    const s = { id: f.getId(), name: f.getName(), url: f.getUrl(), created: +f.getDateCreated(), groups: [], sheets: [], loose: [] };
+    const gi = f.getFolders();
+    while (gi.hasNext()) { const g = gi.next(); s.groups.push({ id: g.getId(), name: g.getName(), url: g.getUrl(), items: images(g, 2, []) }); }
+    const fi = f.getFiles();
+    while (fi.hasNext()) {
+      const x = fi.next(), mt = x.getMimeType();
+      if (mt === MimeType.GOOGLE_SHEETS) s.sheets.push(collSheet_(x.getId(), x.getName()));
+      else if (/^image\//.test(mt)) s.loose.push(item(x));
+    }
+    seasons.push(s);
+  }
+  return { linked: true, name: root.getName(), url: root.getUrl(), readAt: Date.now(), seasons: seasons };
+}
+
+/** Every tab of a season's sheet, as displayed (so "3-6" stays "3-6" even where Sheets stored it as a date). */
+function collSheet_(id, name) {
+  const out = { id: id, name: name, url: 'https://docs.google.com/spreadsheets/d/' + id + '/edit', tabs: [] };
+  if (id === finSheetId_() || id === SpreadsheetApp.getActive().getId()) return out;
+  try {
+    const meta = Sheets.Spreadsheets.get(id, { fields: 'sheets.properties(title,sheetId)' });
+    const tabs = meta.sheets.map(function (s) { return s.properties; });
+    const res = Sheets.Spreadsheets.Values.batchGet(id, {
+      ranges: tabs.map(function (t) { return "'" + t.title.replace(/'/g, "''") + "'!A1:" + col_(COLL_MAX_COLS) + COLL_MAX_ROWS; }),
+      valueRenderOption: 'FORMATTED_VALUE',
+    });
+    out.tabs = (res.valueRanges || []).map(function (vr, i) { return { title: tabs[i].title, gid: tabs[i].sheetId, values: (vr.values || []).map(function (r) { return r.map(String); }) }; });
+  } catch (e) { out.error = String(e.message || e); }
+  return out;
+}
+
+/** True when a file sits somewhere inside the folder (up to 6 levels down). */
+function under_(file, rootId) {
+  let level = [file];
+  const seen = {};
+  for (let d = 0; d < 6 && level.length; d++) {
+    const next = [];
+    for (let i = 0; i < level.length; i++) {
+      const it = level[i].getParents();
+      while (it.hasNext()) {
+        const p = it.next(), pid = p.getId();
+        if (pid === rootId) return true;
+        if (!seen[pid]) { seen[pid] = 1; next.push(p); }
+      }
+    }
+    level = next;
+  }
+  return false;
+}
+
+/** One photo of the collections folder, resized by Drive (longest side `size` px), as base64. Only files inside the folder. */
+function collImage_(biz, id, size) {
+  const r = collRoot_(biz);
+  if (!r) throw new Error('No collections folder is linked.');
+  if (!/^[a-zA-Z0-9_-]{20,}$/.test(String(id || ''))) throw new Error('Bad file id.');
+  const f = DriveApp.getFileById(id);
+  if (!/^image\//.test(f.getMimeType())) throw new Error('That file is not a picture.');
+  if (!under_(f, r.id)) throw new Error('Refused: that file is not in the collections folder.');
+  const px = Math.max(120, Math.min(1600, Math.round(+size || 640)));
+  const auth = { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() };
+  let blob = null;
+  try {
+    const meta = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id + '?fields=thumbnailLink', { headers: auth, muteHttpExceptions: true });
+    const link = meta.getResponseCode() === 200 ? JSON.parse(meta.getContentText()).thumbnailLink : '';
+    if (link) {
+      const res = UrlFetchApp.fetch(link.replace(/=s\d+[^/]*$/, '=s' + px), { headers: auth, muteHttpExceptions: true });
+      if (res.getResponseCode() === 200) blob = res.getBlob();
+    }
+  } catch (e) { blob = null; }
+  if (!blob) { // no thumbnail yet: the file itself, when it is small enough
+    if (f.getSize() > 4 * 1024 * 1024) throw new Error('Drive has no preview of this picture yet; it is too large to send whole.');
+    blob = f.getBlob();
+  }
+  return { id: id, mime: blob.getContentType() || f.getMimeType(), data: Utilities.base64Encode(blob.getBytes()) };
 }
 
 /** Same shape the browser's .xlsx reader gives the engine: cells by A1 reference. */

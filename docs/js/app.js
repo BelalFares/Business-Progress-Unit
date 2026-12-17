@@ -56,6 +56,11 @@
     cloud: '<path d="M7 18a5 5 0 0 1-.7-9.95A6 6 0 0 1 17.7 9 4.5 4.5 0 0 1 17.5 18z"/>',
     agent: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4.5M9.5 4.5h5M2 13v3M22 13v3M9.5 17h5"/><circle cx="9" cy="13" r="1.1"/><circle cx="15" cy="13" r="1.1"/>',
     logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4"/>',
+    leaf: '<path d="M5 20c0-9 6-15 15-15 0 9-6 15-15 15z"/><path d="M5 20l8-8"/>',
+    snow: '<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/>',
+    bloom: '<circle cx="12" cy="12" r="2.5"/><path d="M12 9.5a3.2 3.2 0 1 1 0-6.4 3.2 3.2 0 0 1 0 6.4zM12 14.5a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4zM9.5 12a3.2 3.2 0 1 1-6.4 0 3.2 3.2 0 0 1 6.4 0zM14.5 12a3.2 3.2 0 1 0 6.4 0 3.2 3.2 0 0 0-6.4 0z"/>',
+    image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
+    folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>',
     file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
   };
   const ic = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
@@ -365,7 +370,8 @@
     // sheets (names and contacts of other people). Only display preferences stay.
     Object.keys(localStorage).filter((k) => (k === KEY || k.startsWith(KEY + '.')) && !DEVICE_PREFS.includes(k)).forEach((k) => localStorage.removeItem(k));
     Object.values(UI.stores || {}).forEach((P) => P && clearTimeout(P.timer));
-    Object.assign(UI, { mons: {}, plans: {}, stores: {}, ops: {}, wf: {}, ftx: { q: '', scope: '', type: '', source: '', category: '', sub: '' }, ftxRows: null, finPeriod: '', peek: false });
+    Object.assign(UI, { mons: {}, plans: {}, stores: {}, ops: {}, coll: {}, wf: {}, ftx: { q: '', scope: '', type: '', source: '', category: '', sub: '' }, ftxRows: null, finPeriod: '', peek: false });
+    collForget(); // the photos kept on this device
     S = EMPTY();
     if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
     showSignIn(msg);
@@ -564,7 +570,8 @@
         { k: 'monitor', label: 'Monitoring sheet (Google Sheets link)', full: 1, help: 'The master copy of meetings, actions, people… When set, this tab is read from it, and every change you make in the app is written back into it.' }]
         : [{ k: 'sheet', label: 'Feasibility study (Google Sheets link)', full: 1, help: 'Read live and read-only: its summary, inputs, market, model, statements, indicators and brand lists become this tab. Linking it removes the starter sample records of this business.' },
           { k: 'store', label: 'Business sheet (Google Sheets link)', full: 1, help: 'The master copy of this business: the app reads it and writes every change back into it. Kept in your Drive data only.' },
-          { k: 'opsFiles', label: 'Operations sheets', type: 'files', full: 1, help: 'Sales, products, production, stock, purchases, expenses, suppliers and factories, read live; the app adds and edits rows in input cells only, never formulas. With two or more sheets, a File picker in the business header chooses which one the app reads and writes.' }]),
+          { k: 'opsFiles', label: 'Operations sheets', type: 'files', full: 1, help: 'Sales, products, production, stock, purchases, expenses, suppliers and factories, read live; the app adds and edits rows in input cells only, never formulas. With two or more sheets, a File picker in the business header chooses which one the app reads and writes.' },
+          { k: 'collections', label: 'Collections folder (Google Drive link)', full: 1, help: 'One folder per season (e.g. Summer 2027). In each season: a folder of photos per group (Boys, Girls, Unisex…) and a sheet listing the models, named like the photos (Boy 1 …). A new season folder shows up in Collections by itself. Read only.' }]),
     ] },
     settings: { label: 'Settings', fields: () => [
       { k: 'theme', label: 'Theme (this device)', type: 'select', options: opt(THEMES.map(([k, l]) => [k, l === 'System' ? 'System (follow the device)' : l])) },
@@ -734,6 +741,7 @@
     if (isMastered(cb?.id)) setTimeout(() => loadMonitor(cb.id), 0);
     if (isStored(cb?.id)) setTimeout(() => loadStore(cb.id), 0);
     if (hasOps(cb?.id)) setTimeout(() => loadOps(cb.id), 0);
+    if (hasColl(cb?.id) && UI.sub[cb.id] === 'collections') { setTimeout(() => loadColl(cb.id), 0); collHydrate(el); }
     if (hasStudy(cb?.id)) { studyState(cb); setTimeout(() => loadPlan(cb.id), 0); }
     if (cb?.kind === 'job' && cb.sheet && ['overview', 'plan'].includes(UI.sub[cb.id] || 'overview')) setTimeout(() => loadPlan(cb.id), 0);
     const w = UI.tab === 'finance' ? FIN_WORLD : worldOf(cb);
@@ -1002,7 +1010,8 @@
     if (O) { counts.production = O.production.filter(prodLate).length; counts.materials = O.materials.filter((x) => /out|low/i.test(x.status)).length; }
     const study = !work && !ops && hasStudy(b.id);
     if (study) { const SM = studyOf(b); counts['fs-questions'] = SM?.checks?.filter((c) => !c.ok).length || 0; }
-    const subs = work ? WORK_SUBS : ops ? [...OPS_SUBS, ...SUBS.slice(1)] : study ? [...STUDY_SUBS, ...SUBS.slice(1)] : SUBS;
+    const subs0 = work ? WORK_SUBS : ops ? [...OPS_SUBS, ...SUBS.slice(1)] : study ? [...STUDY_SUBS, ...SUBS.slice(1)] : SUBS;
+    const subs = !work && hasColl(b.id) ? [subs0[0], ['collections', 'Collections'], ...subs0.slice(1)] : subs0;
     const sub = subs.some(([k]) => k === (UI.sub[b.id] || 'overview')) ? (UI.sub[b.id] || 'overview') : 'overview';
     // money out: the operations sheet's own total when there is one, otherwise the business's transactions
     const spent = O && O.dash.out != null ? O.dash.out : spentOn(b.id);
@@ -1053,7 +1062,7 @@
         'fs-model': studyModel, 'fs-ops': (x) => (studyOf(x) ? fsTabHtml(studyOf(x).D, 'ops', { top: studyHead(x) }) : studyGate(x)),
         'fs-monthly': studyMonthly, 'fs-annual': studyAnnual, 'fs-kpis': studyKpis, 'fs-brands': studyBrands, 'fs-questions': studyQuestions, 'fs-tabs': studyTabsView, milestones: milestonesView, actions: actionsView, decisions: decisionsView, log: logView, deps: depsView, team: teamView,
         meetings: meetingsView, questions: questionsView, people: peopleView, knowledge: knowledgeView, plan: planView,
-        sales: opsSales, products: opsProducts, production: opsProduction, materials: opsMaterials, money: opsMoney, partners: opsPartners })[sub](b, m)}`;
+        collections: collView, sales: opsSales, products: opsProducts, production: opsProduction, materials: opsMaterials, money: opsMoney, partners: opsPartners })[sub](b, m)}`;
   }
 
   /** the next thing on a business's calendar: a meeting (when it has them) or its next milestone */
@@ -1899,6 +1908,301 @@
       <div class="modal-body"><ul class="check-list">${w.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>
       <div class="modal-foot">${P.data?.url ? `<a class="btn primary" href="${esc(P.data.url)}" target="_blank" rel="noopener">${ic('edit')} Open the sheet</a>` : ''}<button type="button" class="btn" data-act="close-modal">Close</button></div>
     </div></div>`;
+  }
+
+  /* ================= collections folder ("collections"): seasons of photos + a sheet of models, read live =================
+     The linked Drive folder holds one folder per season (Summer 2027, Autumn 2027…). In a season, each folder is a
+     group of photos (Boys, Girls, Unisex…) and each Google Sheet lists the models: one row per model, its name in the
+     "Model" column written like the photo's file name ("Boy 1 (white shirt…)" ↔ "Boy 1.jpeg"), age-range columns
+     ticked for the sizes it comes in, and any other columns (gender, fabric…) shown as they are. Found by name. */
+  const hasColl = (biz) => { const b = BIZ(biz); return !!(b && b.kind !== 'job' && String(b.collections || '').trim()); };
+  function collState(biz) {
+    UI.coll = UI.coll || {};
+    if (!UI.coll[biz]) UI.coll[biz] = { data: readJSON(KEY + '.coll.' + biz), link: BIZ(biz)?.collections };
+    return UI.coll[biz];
+  }
+  async function loadColl(biz, force) {
+    const P = collState(biz);
+    if (P.loading || !hasColl(biz)) return;
+    if (!force && Date.now() - (P.at || 0) < 120000) return;
+    if (Cloud.dirty || Cloud.pushing) { setTimeout(() => loadColl(biz, force), 1200); return; } // the server reads the link from saved data
+    if (!CLOUD || !Cloud.session) { P.error = 'Sign in to read the collections folder.'; return; }
+    P.loading = true; P.at = Date.now(); P.error = '';
+    try {
+      const d = await api('collections', { biz });
+      if (d.linked === false) throw new Error('The connector sent no collections. With the folder linked on this business, the connector is older than the app: paste the latest Code.gs and appsscript.json into Apps Script, run setup once, and deploy a new version.');
+      P.data = d; P.model = {}; P.link = BIZ(biz)?.collections;
+      try { localStorage.setItem(KEY + '.coll.' + biz, JSON.stringify(d)); } catch (e) { /* memory only */ }
+      if (force) toast(`${d.name}: ${plural(collSeasons(d).length, 'season')} read`);
+    } catch (e) { if (!e.stale) { P.error = e.message; if (force) toast(e.message, true); } }
+    finally { P.loading = false; if (UI.tab === biz) render(); else renderSidebar(); }
+  }
+
+  // groups of a season, by their folder name (or the sheet's gender column when a model has no photo yet)
+  const COLL_GROUPS = [['boys', /boy|ولد|أولاد|اولاد|صبي/i, 'Boys', '#5b8fd6'], ['girls', /girl|بنت|بنات|فتا/i, 'Girls', '#e0789b'],
+    ['unisex', /uni|موحد|مشترك|both|kids/i, 'Unisex', '#5fa883'], ['other', /.^/, 'Other', '#9a8f84']];
+  const collG = (name) => COLL_GROUPS.find(([, re]) => re.test(String(name || ''))) || COLL_GROUPS[3];
+  const COLL_SEASONS = [['spring', /spring|ربيع/i, 1, 'bloom', '#58a466'], ['summer', /summer|صيف/i, 2, 'sun', '#e3a33b'],
+    ['autumn', /autumn|fall|خريف/i, 3, 'leaf', '#c4622d'], ['winter', /winter|شتاء|شتوي/i, 4, 'snow', '#4c7cc0']];
+  const collSeasonOf = (s) => {
+    const k = COLL_SEASONS.find(([, re]) => re.test(s.name)), year = +((/(20\d\d)/.exec(s.name) || [])[1] || 0);
+    return { kind: k ? k[0] : 'other', ord: k ? k[2] : 0, icon: k ? k[3] : 'folder', color: k ? k[4] : 'var(--biz)', year };
+  };
+  /** the season folders that hold something (photos or a sheet), oldest first: a new season lands at the end */
+  const collSeasons = (D) => (D?.seasons || [])
+    .filter((s) => (s.groups || []).some((g) => g.items.length) || (s.sheets || []).length || (s.loose || []).length)
+    .map((s) => Object.assign({}, s, { info: collSeasonOf(s) }))
+    .sort((a, b) => (a.info.year || 9999) - (b.info.year || 9999) || a.info.ord - b.info.ord || a.created - b.created);
+  const collKey = (s) => String(s || '').toLowerCase().replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[\s_\-–.]+/g, '');
+  const COLL_SIZE = /^\s*(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*(m|mo|months?|شهور|شهر|y|yrs?|years?|سنة|سنوات|سنين)?\s*$/i;
+  const COLL_MODEL = /^(الموديل|موديل|model|style|item|code|الكود|كود|اسم الموديل)/i;
+  const collYes = (v) => { const t = String(v ?? '').trim(); return !!t && !/^(✗|✘|×|x|no|لا|-|–|0|false)$/i.test(t); };
+  const sizeTxt = (z) => `${z.lo}–${z.hi}${z.u}`;
+
+  /** one season: its looks (photo + sheet row, joined on the model name), its sizes, and anything that did not match */
+  function collParse(s) {
+    const looks = [], sizes = new Map(), warns = [];
+    for (const sh of s.sheets || []) {
+      if (sh.error) warns.push(`${sh.name}: ${sh.error}`);
+      for (const t of sh.tabs || []) {
+        const v = t.values || [], h = v.findIndex((r) => r.some((c) => COLL_MODEL.test(String(c).trim())));
+        if (h < 0) continue;
+        const head = v[h].map((x) => String(x).trim()), mc = head.findIndex((c) => COLL_MODEL.test(c));
+        const gc = head.findIndex((c) => /^(الجنس|جنس|النوع|gender|sex|group)$/i.test(c));
+        const fc = head.findIndex((c) => /(خام|قماش|fabric|material)/i.test(c));
+        let prevHi = 0, unit = 'm';
+        const sc = [];
+        head.forEach((c, j) => {
+          const m = COLL_SIZE.exec(c); if (!m) return;
+          const lo = +m[1], hi = +m[2];
+          // months until a range starts below the one before it (…18-24, then 2-3): from there on, years
+          unit = m[3] ? (/^(y|سن)/i.test(m[3]) ? 'y' : 'm') : lo < prevHi ? 'y' : unit;
+          prevHi = hi;
+          const z = { lo, hi, u: unit, key: `${lo}-${hi}${unit}`, at: (unit === 'y' ? 12 : 1) * lo };
+          if (!sizes.has(z.key)) sizes.set(z.key, z);
+          sc.push({ j, key: z.key });
+        });
+        const extra = head.map((c, j) => [c, j]).filter(([c, j]) => c && j !== mc && j !== gc && j !== fc && !sc.some((x) => x.j === j));
+        for (let i = h + 1; i < v.length; i++) {
+          const r = v[i] || [], name = String(r[mc] ?? '').trim();
+          if (!name) continue;
+          const m = /^(.*?)\s*[(（]\s*(.*?)\s*[)）]\s*$/.exec(name), code = (m && m[1].trim()) || name;
+          looks.push({ key: collKey(code), code, desc: m ? m[2] : '', gender: gc >= 0 ? String(r[gc] ?? '').trim() : '',
+            material: fc >= 0 ? String(r[fc] ?? '').trim() : '', fabricLabel: fc >= 0 ? head[fc] : '',
+            extras: extra.map(([c, j]) => [c, String(r[j] ?? '').trim()]).filter(([, x]) => x),
+            sizes: sc.filter((x) => collYes(r[x.j])).map((x) => x.key), sheet: { url: sh.url, name: sh.name, tab: t.title, gid: t.gid, row: i + 1 } });
+        }
+      }
+    }
+    const groups = (s.groups || []).map((g) => ({ name: g.name, url: g.url, items: g.items, G: collG(g.name) }));
+    if ((s.loose || []).length) groups.push({ name: 'Other', url: s.url, items: s.loose, G: COLL_GROUPS[3] });
+    const photosOnly = [];
+    for (const g of groups) for (const it of g.items) {
+      let L = looks.find((x) => x.key === collKey(it.name) && !x.img);
+      if (!L) { L = { key: collKey(it.name), code: it.name.replace(/\.[^.]+$/, '').replace(/\s+/g, ' ').trim(), desc: '', material: '', extras: [], sizes: [], noRow: true }; looks.push(L); photosOnly.push(`${g.name}/${it.name}`); }
+      L.img = it; L.G = g.G; L.groupName = g.name; L.folder = g.url;
+    }
+    const noPhoto = [];
+    for (const L of looks) if (!L.img) { const G = collG(L.gender); L.G = G[0] !== 'other' ? G : collG(L.code); L.groupName = L.G[2]; noPhoto.push(L.code); }
+    const order = (L) => COLL_GROUPS.indexOf(L.G);
+    looks.sort((a, b) => order(a) - order(b) || a.code.localeCompare(b.code, undefined, { numeric: true }));
+    looks.forEach((L, i) => { L.i = i; });
+    if (photosOnly.length) warns.push(`Photos with no row in the sheet: ${photosOnly.join(', ')}. Name the model in the sheet like the photo (e.g. "Boy 5 (…)" for "Boy 5.jpeg").`);
+    if (noPhoto.length) warns.push(`Models with no photo yet: ${noPhoto.join(', ')}.`);
+    if (!(s.sheets || []).length) warns.push('This season has no sheet yet: add one with a "Model" column, size columns (0-3, 3-6…) and a fabric column.');
+    return { looks, sizes: [...sizes.values()].sort((a, b) => a.at - b.at || a.hi - b.hi), warns };
+  }
+  function collModel(biz, s) {
+    const P = collState(biz); P.model = P.model || {};
+    return P.model[s.id] || (P.model[s.id] = collParse(s));
+  }
+  /** the fabrics named across a season, split at "/", "+", "،" and "or", with the looks that use each */
+  function collFabrics(looks) {
+    const m = new Map();
+    for (const L of looks) {
+      const parts = String(L.material || '').replace(/\([^)]*\)/g, ' ').split(/\s*(?:\/|\+|،|,|\bor\b|\sأو\s)\s*/i)
+        .map((x) => x.replace(/\d+\s*%/g, '').replace(/\s+/g, ' ').trim()).filter((x) => x.length > 1);
+      for (const p of new Set(parts)) { if (!m.has(p)) m.set(p, []); m.get(p).push(L); }
+    }
+    return [...m.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+  }
+  /** "6m – 3y": from the first size a look comes in to the last */
+  const collSpan = (L, sizes) => {
+    const on = sizes.filter((z) => L.sizes.includes(z.key));
+    if (!on.length) return '';
+    if (on.length === 1) return sizeTxt(on[0]);
+    const a = on[0], b = on[on.length - 1];
+    return `${a.lo}${a.u === b.u && on.length > 1 ? '' : a.u} – ${b.hi}${b.u}`;
+  };
+
+  /* photos: fetched through the connector (it checks they are in the folder), resized by Drive, kept on this device */
+  const COLL_IMG = new Map(), COLL_PENDING = new Map(), COLL_CACHE = 'bpu-coll-v1';
+  let collRunning = 0; const collWaiting = [];
+  const collSlot = () => new Promise((r) => { if (collRunning < 4) { collRunning++; r(); } else collWaiting.push(r); });
+  const collFree = () => { const n = collWaiting.shift(); if (n) n(); else collRunning--; };
+  const collImgKey = (id, v, sz) => `${id}:${v}:${sz}`;
+  function collImg(biz, id, v, sz) {
+    const k = collImgKey(id, v, sz);
+    if (COLL_IMG.has(k)) return Promise.resolve(COLL_IMG.get(k));
+    if (COLL_PENDING.has(k)) return COLL_PENDING.get(k);
+    const req = new Request(`${location.origin}/__coll/${encodeURIComponent(id)}/${v}/${sz}`);
+    const p = (async () => {
+      let cache = null;
+      try { cache = window.caches ? await caches.open(COLL_CACHE) : null; const hit = cache && await cache.match(req); if (hit) { const u = await hit.text(); COLL_IMG.set(k, u); return u; } } catch (e) { cache = null; }
+      await collSlot();
+      try {
+        const d = await api('collimg', { biz, id, size: sz });
+        const u = `data:${d.mime || 'image/jpeg'};base64,${d.data}`;
+        COLL_IMG.set(k, u);
+        try { if (cache) await cache.put(req, new Response(u)); } catch (e) { /* storage full: memory only */ }
+        return u;
+      } finally { collFree(); }
+    })();
+    COLL_PENDING.set(k, p);
+    p.finally(() => COLL_PENDING.delete(k)).catch(() => {});
+    return p;
+  }
+  function collForget() { COLL_IMG.clear(); try { window.caches?.delete(COLL_CACHE); } catch (e) { /* nothing kept */ } }
+  /** the <img> of a look; src filled at once when the photo is already here, otherwise by collHydrate */
+  function collPic(L, sz, cls = '') {
+    if (!L.img) return `<div class="look-img none ${cls}"><span>${ic('image')}No photo yet</span></div>`;
+    const u = COLL_IMG.get(collImgKey(L.img.id, L.img.v, sz));
+    return `<div class="look-img ${u ? 'ready' : ''} ${cls}"><img alt="${esc(L.code)}" data-coll-img="${esc(L.img.id)}" data-v="${L.img.v}" data-sz="${sz}" ${u ? `src="${u}"` : ''}></div>`;
+  }
+  function collHydrate(root) {
+    const biz = UI.tab;
+    $$('img[data-coll-img]:not([src])', root).forEach((img) => {
+      const box = img.parentElement;
+      collImg(biz, img.dataset.collImg, img.dataset.v, img.dataset.sz)
+        .then((u) => { img.src = u; box.classList.add('ready'); })
+        .catch((e) => { if (!e.stale) { box.classList.add('failed'); box.title = e.message; } });
+    });
+  }
+
+  function collView(b) {
+    const P = collState(b.id), D = P.data;
+    const bar = (extra = '') => `<div class="coll-top">${extra}<span class="spacer"></span>
+      ${D?.url ? `<a class="btn sm ghost" href="${esc(D.url)}" target="_blank" rel="noopener">${ic('folder')} ${esc(D.name)}</a>` : ''}
+      <button class="btn sm" data-act="coll-refresh" ${P.loading ? 'disabled' : ''}>${ic('refresh')} ${P.loading ? 'Reading…' : 'Refresh'}</button></div>`;
+    if (!D) return bar() + `<div class="card connect"><div class="hero-icon">${ic(P.error ? 'alert' : 'image')}</div>
+      <h3>${P.error ? 'Collections could not be read' : 'Reading the collections folder…'}</h3>
+      <p class="muted">${P.error ? esc(P.error) : 'Seasons, photos and the sheet of models, straight from Drive.'}</p></div>`;
+    const seasons = collSeasons(D);
+    if (!seasons.length) return bar() + `<div class="card connect"><div class="hero-icon">${ic('folder')}</div><h3>No season yet</h3>
+      <p class="muted">In ${esc(D.name)}, add a folder per season (e.g. Summer 2027) with a folder of photos per group (Boys, Girls, Unisex) and a sheet of the models.</p></div>`;
+    const pick = (UI.collSeason || {})[b.id], s = seasons.find((x) => x.id === pick) || seasons[seasons.length - 1];
+    const M = collModel(b.id, s), all = M.looks, sizes = M.sizes;
+    const groups = COLL_GROUPS.map((G) => ({ G, n: all.filter((L) => L.G === G).length })).filter((x) => x.n);
+    const g = groups.some((x) => x.G[0] === UI.collG) ? UI.collG : '';
+    const sz = sizes.some((z) => z.key === UI.collSz) ? UI.collSz : '';
+    const shown = all.filter((L) => (!g || L.G[0] === g) && (!sz || L.sizes.includes(sz)));
+    UI.collShown = shown.map((L) => L.i);
+    const sheet = (s.sheets || [])[0];
+    const fabrics = collFabrics(all);
+    const strip = seasons.map((x) => {
+      const n = collModel(b.id, x).looks.length;
+      return `<button class="season ${x.id === s.id ? 'on' : ''}" style="--sea:${x.info.color}" data-act="coll-season" data-id="${esc(x.id)}">
+        <span class="season-ic">${ic(x.info.icon)}</span><span><b>${esc(x.name)}</b><small>${plural(n, 'look')}</small></span></button>`;
+    }).join('');
+    // the hero's fan of photos: taken in turn from each group, so every group shows
+    const byG = groups.map((x) => all.filter((L) => L.G === x.G && L.img)), mosaic = [];
+    for (let r = 0; mosaic.length < 5 && byG.some((q) => q.length > r); r++) byG.forEach((q) => { if (q[r] && mosaic.length < 5) mosaic.push(q[r]); });
+    return `<div class="coll" style="--sea:${s.info.color}">
+      ${bar(`<div class="seasons" role="tablist" aria-label="Seasons">${strip}</div>`)}
+      <section class="card coll-hero">
+        <div class="coll-hero-txt">
+          <div class="coll-kicker">${ic(s.info.icon)} Collection${s.info.year ? ` · ${s.info.year}` : ''}</div>
+          <h2>${esc(s.name)}</h2>
+          <p>${plural(all.length, 'look')} · ${groups.map((x) => `${x.n} ${esc(x.G[2].toLowerCase())}`).join(' · ')}${sizes.length ? ` · sizes ${sizes[0].lo}${sizes[0].u} to ${sizes[sizes.length - 1].hi}${sizes[sizes.length - 1].u}` : ''}${fabrics.length ? ` · ${plural(fabrics.length, 'fabric')}` : ''}</p>
+          <div class="coll-mix" aria-hidden="true">${groups.map((x) => `<i style="flex:${x.n};background:${x.G[3]}"></i>`).join('')}</div>
+          <div class="coll-legend">${groups.map((x) => `<span><i style="background:${x.G[3]}"></i>${esc(x.G[2])} <b>${x.n}</b></span>`).join('')}</div>
+          <div class="coll-links">
+            <a class="btn sm" href="${esc(s.url)}" target="_blank" rel="noopener">${ic('folder')} Season folder</a>
+            ${sheet ? `<a class="btn sm" href="${esc(sheet.url)}" target="_blank" rel="noopener">${ic('file')} ${esc(sheet.name)}</a>` : ''}
+          </div>
+        </div>
+        <div class="coll-fan" aria-hidden="true">${mosaic.map((L, i) => `<div class="fan" style="--k:${i - (mosaic.length - 1) / 2}">${collPic(L, 400)}</div>`).join('')}</div>
+      </section>
+      <div class="coll-filters">
+        <div class="seg">${[['', 'All', all.length], ...groups.map((x) => [x.G[0], x.G[2], x.n])].map(([k, l, n]) =>
+          `<button class="${g === k ? 'on' : ''}" data-act="coll-group" data-id="${k}">${k ? `<i class="dot" style="background:${COLL_GROUPS.find((G) => G[0] === k)[3]}"></i>` : ''}${l} <span class="muted">${n}</span></button>`).join('')}</div>
+        ${sizes.length ? `<div class="size-pick" role="group" aria-label="Filter by size"><span class="small muted">Size</span>${sizes.map((z) => {
+          const n = all.filter((L) => (!g || L.G[0] === g) && L.sizes.includes(z.key)).length;
+          return `<button class="szc ${sz === z.key ? 'on' : ''}" data-act="coll-size" data-id="${z.key}" title="${n} look${n === 1 ? '' : 's'} in ${sizeTxt(z)}">${sizeTxt(z)}<small>${n}</small></button>`; }).join('')}</div>` : ''}
+      </div>
+      ${shown.length ? `<div class="look-grid">${shown.map((L) => `
+        <button class="look" style="--g:${L.G[3]}" data-act="coll-open" data-id="${L.i}">
+          ${collPic(L, 640)}
+          <span class="look-tag">${esc(L.groupName)}</span>
+          ${L.noRow ? '<span class="look-flag" title="This photo has no row in the sheet">not in sheet</span>' : ''}
+          <span class="look-body">
+            <span class="look-code">${esc(L.code)}</span>
+            ${L.desc ? `<span class="look-desc" dir="auto">${esc(L.desc)}</span>` : ''}
+            ${sizes.length ? `<span class="ladder" title="${esc(sizes.filter((z) => L.sizes.includes(z.key)).map(sizeTxt).join(', ') || 'no sizes ticked')}">${sizes.map((z) => `<i class="${L.sizes.includes(z.key) ? 'on' : ''} ${z.key === sz ? 'hit' : ''}"></i>`).join('')}<em>${esc(collSpan(L, sizes))}</em></span>` : ''}
+            ${L.material ? `<span class="look-fab" dir="auto">${esc(L.material)}</span>` : ''}
+          </span>
+        </button>`).join('')}</div>` : `<div class="card empty muted">No look in ${esc(sizes.find((z) => z.key === sz) ? sizeTxt(sizes.find((z) => z.key === sz)) : 'this filter')}${g ? ` for ${esc(groups.find((x) => x.G[0] === g).G[2].toLowerCase())}` : ''}.</div>`}
+      <div class="grid two-col mt">
+        ${sizes.length ? `<div class="card">
+          <div class="card-head"><h3>Size map</h3><span class="sub">which look comes in which size · the bottom row counts looks per size</span></div>
+          <div class="table-wrap"><table class="sizemap"><thead><tr><th>Look</th>${sizes.map((z) => `<th class="${z.key === sz ? 'hit' : ''}">${sizeTxt(z)}</th>`).join('')}</tr></thead>
+          <tbody>${shown.map((L) => `<tr><td><button class="link-btn" data-act="coll-open" data-id="${L.i}"><i class="dot" style="background:${L.G[3]}"></i>${esc(L.code)}</button></td>${sizes.map((z) => `<td class="${z.key === sz ? 'hit' : ''}">${L.sizes.includes(z.key) ? '<b class="sm-on"></b>' : '<b class="sm-off"></b>'}</td>`).join('')}</tr>`).join('')}</tbody>
+          <tfoot><tr><td>Looks</td>${sizes.map((z) => `<td class="num">${shown.filter((L) => L.sizes.includes(z.key)).length}</td>`).join('')}</tr></tfoot></table></div>
+        </div>` : ''}
+        ${fabrics.length ? `<div class="card">
+          <div class="card-head"><h3>Fabrics</h3><span class="sub">as the sheet names them · how many looks use each</span></div>
+          <div class="fabrics">${fabrics.slice(0, 8).map(([f, ls]) => `<div class="fab-row"><span class="fab-name" dir="auto">${esc(f)}</span>
+            <span class="fab-bar"><i style="width:${Math.round(100 * ls.length / fabrics[0][1].length)}%"></i></span><span class="num small">${ls.length}</span>
+            <span class="fab-who">${ls.map((L) => `<i class="dot" style="background:${L.G[3]}" title="${esc(L.code)}"></i>`).join('')}</span></div>`).join('')}</div>
+          ${fabrics.length > 8 ? `<div class="fab-more"><span class="small muted">Also named</span>${fabrics.slice(8).map(([f, ls]) => `<span class="fab-chip" dir="auto" title="${esc(ls.map((L) => L.code).join(', '))}">${esc(f)}${ls.length > 1 ? ` <b>${ls.length}</b>` : ''}</span>`).join('')}</div>` : ''}
+        </div>` : ''}
+      </div>
+      ${M.warns.length ? `<div class="card mt coll-checks"><div class="card-head"><h3>${ic('info')} Checks</h3><span class="sub">so the sheet and the photos match</span></div><ul class="check-list">${M.warns.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
+      <p class="small muted mt">Read ${D.readAt ? new Date(D.readAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''} from Drive, read only. A new season folder appears here by itself.</p>
+    </div>`;
+  }
+
+  /* the viewer: one look full size, ← → between the looks the filters show */
+  function collCurrent(biz) {
+    const D = collState(biz).data, seasons = collSeasons(D), pick = (UI.collSeason || {})[biz];
+    const s = seasons.find((x) => x.id === pick) || seasons[seasons.length - 1];
+    return s ? { s, M: collModel(biz, s) } : null;
+  }
+  function collOpen(biz, i) {
+    const C = collCurrent(biz); if (!C) return;
+    const L = C.M.looks[+i]; if (!L) return;
+    UI.collLb = +i;
+    const sizes = C.M.sizes, list = UI.collShown || [], at = list.indexOf(+i);
+    const rowUrl = L.sheet ? `${L.sheet.url}#gid=${L.sheet.gid}&range=A${L.sheet.row}` : '';
+    $('#modal-root').innerHTML = `<div class="overlay" data-act="close-modal-bg"><div class="lb" style="--g:${L.G[3]};--sea:${C.s.info.color}" role="dialog" aria-label="${esc(L.code)}">
+      <div class="lb-stage">${collPic(L, 1400, 'big')}
+        ${list.length > 1 ? `<button class="lb-nav prev" data-act="coll-step" data-id="-1" aria-label="Previous look">${ic('chevron')}</button>
+        <button class="lb-nav next" data-act="coll-step" data-id="1" aria-label="Next look">${ic('chevron')}</button>` : ''}
+      </div>
+      <div class="lb-side">
+        <div class="flex"><span class="look-tag static">${esc(L.groupName)}</span><span class="spacer"></span>
+          ${at >= 0 ? `<span class="small muted num">${at + 1} / ${list.length}</span>` : ''}
+          <button type="button" class="icon-btn" data-act="close-modal" aria-label="Close">${ic('x')}</button></div>
+        <div class="lb-kicker">${ic(C.s.info.icon)} ${esc(C.s.name)}</div>
+        <h2>${esc(L.code)}</h2>
+        ${L.desc ? `<p class="lb-desc" dir="auto">${esc(L.desc)}</p>` : ''}
+        ${sizes.length ? `<div class="lb-label">Sizes</div><div class="lb-sizes">${sizes.map((z) => `<span class="${L.sizes.includes(z.key) ? 'on' : ''}">${sizeTxt(z)}</span>`).join('')}</div>` : ''}
+        ${L.material ? `<div class="lb-label">${esc(L.fabricLabel || 'Fabric')}</div><p dir="auto" class="lb-fab">${esc(L.material)}</p>` : ''}
+        ${L.extras.map(([k, v]) => `<div class="lb-label" dir="auto">${esc(k)}</div><p dir="auto">${esc(v)}</p>`).join('')}
+        ${L.noRow ? '<p class="small muted">This photo has no row in the season sheet yet.</p>' : ''}
+        <div class="lb-links">
+          ${L.img ? `<a class="btn sm" href="https://drive.google.com/file/d/${esc(L.img.id)}/view" target="_blank" rel="noopener">${ic('image')} Photo in Drive</a>` : ''}
+          ${rowUrl ? `<a class="btn sm" href="${esc(rowUrl)}" target="_blank" rel="noopener">${ic('file')} Row ${L.sheet.row} in the sheet</a>` : ''}
+        </div>
+        <p class="small muted lb-hint">← → next look · Esc closes</p>
+      </div>
+    </div></div>`;
+    collHydrate($('#modal-root'));
+  }
+  function collStep(d) {
+    const list = UI.collShown || [], at = list.indexOf(UI.collLb);
+    if (!$('.lb') || list.length < 2 || at < 0) return;
+    collOpen(UI.tab, list[(at + d + list.length) % list.length]);
   }
 
   /* ================= operations sheet ("ops"): a venture's operating workbook, read live and read-only =================
@@ -3697,6 +4001,7 @@
       if (UI.mons?.[item.id]) { UI.mons[item.id] = { data: null }; localStorage.removeItem(KEY + '.mon.' + item.id); }
       if (UI.stores?.[item.id] && UI.stores[item.id].link !== item.store) UI.stores[item.id] = null;
       if (UI.ops?.[item.id] && UI.ops[item.id].link !== item.ops) { UI.ops[item.id] = null; localStorage.removeItem(KEY + '.ops.' + item.id); }
+      if (UI.coll?.[item.id] && UI.coll[item.id].link !== item.collections) { UI.coll[item.id] = null; localStorage.removeItem(KEY + '.coll.' + item.id); }
       return commit(item.id, `Business details updated`); }
     if (item) {
       const wasDone = item.status;
@@ -3754,6 +4059,12 @@
       case 'store-refresh': if (isStored(UI.tab)) loadStore(UI.tab, true); if (hasOps(UI.tab)) loadOps(UI.tab, true); break;
       case 'ops-track': openForm('action', null, { title: t.dataset.title || '', notes: t.dataset.notes || '', priority: 'P1' }); break;
       case 'ops-seg': UI.opsSeg = id; renderContent(); break;
+      case 'coll-season': UI.collSeason = Object.assign(UI.collSeason || {}, { [UI.tab]: id }); UI.collSz = ''; renderContent(); break;
+      case 'coll-group': UI.collG = id; renderContent(); break;
+      case 'coll-size': UI.collSz = UI.collSz === id ? '' : id; renderContent(); break;
+      case 'coll-open': collOpen(UI.tab, id); break;
+      case 'coll-step': collStep(+id); break;
+      case 'coll-refresh': loadColl(UI.tab, true); renderContent(); break;
       case 'ops-checks': opsChecks(UI.tab); break;
       case 'ops-add': opsForm(UI.tab, t.dataset.tab, 0, t.dataset.pre ? JSON.parse(t.dataset.pre) : {}); break;
       case 'ops-edit': opsForm(UI.tab, t.dataset.tab, +t.dataset.row); break;
@@ -3890,6 +4201,7 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { closeModal(); $('.app').classList.remove('sb-open'); }
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && $('.lb')) { e.preventDefault(); collStep(e.key === 'ArrowRight' ? 1 : -1); }
   });
 
   function toggleTimer() {
